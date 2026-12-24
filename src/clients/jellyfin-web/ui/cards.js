@@ -5,23 +5,57 @@
   const utils = JWP.utils;
 
   const joinRoomFromList = (room) => {
-    if (JWP.actions && JWP.actions.joinRoom) JWP.actions.joinRoom(room.id);
+    if (JWP.actions?.joinRoom?.(room.id) === false) {
+      ui.showToast('Can’t reach the watch party server. Trying again…');
+      JWP.actions.wake?.();
+    }
+  };
+
+  const updateCreateButton = () => {
+    const button = document.getElementById('jwp-btn-create');
+    if (!button) return;
+    button.disabled = !!state.creatingRoom;
+    button.textContent = state.creatingRoom ? 'Creating room…' : 'Create room';
+  };
+
+  const emptyLobbyText = () => {
+    if (state.ws?.readyState === 1) return 'No rooms yet. Create one and send your friends the link.';
+    return state.reconnectAttempts > 2
+      ? 'Can’t reach the watch party server. Still trying…'
+      : 'Connecting…';
   };
 
   const updateRoomListUI = () => {
+    updateCreateButton();
     const roomList = document.getElementById('jwp-room-list');
     if (!roomList) return;
     if (state.rooms.length === 0) {
-      roomList.innerHTML = '<div class="jwp-empty-state">No active rooms.</div>';
+      roomList.innerHTML = `<div class="jwp-empty-state">${emptyLobbyText()}</div>`;
       return;
     }
     roomList.innerHTML = '';
     state.rooms.forEach(room => {
       const item = document.createElement('div');
       item.className = 'jwp-room-item';
-      item.innerHTML = `<div><div class="jwp-room-name">${utils.escapeHtml(room.name)}</div><div class="jwp-room-meta">${room.count} users</div></div><button class="jwp-btn secondary">Join</button>`;
+      item.innerHTML = `
+        <div class="jwp-room-poster" aria-hidden="true"></div>
+        <div class="jwp-room-text">
+          <div class="jwp-room-name">${utils.escapeHtml(room.name)}</div>
+          <div class="jwp-room-title" hidden></div>
+          <div class="jwp-room-meta">${room.count === 1 ? '1 person' : `${room.count} people`}</div>
+        </div>
+        <button type="button" class="jwp-btn secondary">Join</button>`;
       item.onclick = () => joinRoomFromList(room);
       roomList.appendChild(item);
+      if (room.media_id) {
+        utils.getItemInfo?.(room.media_id).then((info) => {
+          if (!info) return;
+          const title = item.querySelector('.jwp-room-title');
+          title.textContent = info.title;
+          title.hidden = false;
+          if (info.image) item.querySelector('.jwp-room-poster').style.backgroundImage = `url("${info.image}")`;
+        });
+      }
     });
   };
 

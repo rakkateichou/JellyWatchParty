@@ -32,10 +32,12 @@ function client() {
   return { jwp, state, sockets, joins, timers, holds: () => holds };
 }
 
-it('reconnects with fresh authentication, rejoins the room and holds follower playback', async () => {
+it('reconnects with fresh authentication, rejoins the room and lets the film run on', async () => {
   const c = client();
+  c.state.serverOffsetMs = 4200;
   await c.jwp.actions.connect(); c.sockets[0].open(); c.sockets[0].close();
-  assert.equal(c.holds(), 1);
+  assert.equal(c.holds(), 0);
+  assert.equal(c.state.serverOffsetMs, 4200, 'still follows the host on the same clock');
   assert.equal(c.state.hasTimeSync, false);
   assert.equal(c.state.pendingJoinRoomId, 'room-1');
   const retry = [...c.timers.values()][0]; retry();

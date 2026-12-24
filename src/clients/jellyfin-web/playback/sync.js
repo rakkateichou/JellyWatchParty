@@ -10,16 +10,18 @@
     PLAYBACK_RATE_MIN,
     PLAYBACK_RATE_MAX,
     DRIFT_GAIN,
+    HARD_SEEK_COOLDOWN_MS,
     INITIAL_SYNC_DRIFT_THRESHOLD,
     INITIAL_SYNC_MAX_DRIFT
   } = JWP.constants;
 
   const notifyReady = () => {
-    if (!state.inRoom || !state.roomId || state.readyRoomId === state.roomId) return;
-    const actions = JWP.actions;
-    if (!actions || !actions.send) return;
-    state.readyRoomId = state.roomId;
-    actions.send('ready', { room: state.roomId, media_id: utils.getCurrentItemId() });
+    if (!state.inRoom || !state.roomId || !JWP.actions?.send) return;
+    // Ready is a promise about one title: the next episode needs its own.
+    const mediaId = utils.getCurrentItemId?.() || null;
+    const key = `${state.roomId}|${mediaId || ''}`;
+    if (state.readyRoomId === key) return;
+    if (JWP.actions.send('ready', { room: state.roomId, media_id: mediaId }) !== false) state.readyRoomId = key;
   };
 
   const watchReady = () => {
@@ -77,6 +79,7 @@
   // for sub-ENTER-threshold jitter, which otherwise never fully looks or feels like 1x.
   const goQuiet = (video) => {
     state.isDriftCorrecting = false;
+    state.hardSeekStreak = 0;
     if (video.playbackRate !== 1) video.playbackRate = 1;
     if (state.syncStatus !== 'synced') {
       state.syncStatus = 'synced';
@@ -102,7 +105,7 @@
     state.currentDrift = drift;
     if (abs >= DRIFT_SOFT_MAX_SEC) {
       const now = utils.nowMs();
-      const inCooldown = state.syncCooldownUntil && now < state.syncCooldownUntil;
+      const inCooldown = now < Math.max(state.syncCooldownUntil || 0, state.hardSeekUntil || 0);
       if (state.isInitialSync || inCooldown) {
         if (abs > 5) {
           utils.log('SYNC', { type: 'skip_hard_seek', drift, reason: state.isInitialSync ? 'initial_sync' : 'cooldown' });
@@ -110,6 +113,11 @@
       } else {
         utils.log('SYNC', { type: 'HARD_SEEK', expected, actual: video.currentTime, drift });
         utils.suppress();
+        // On a slow connection a seek costs more time than it wins back, so
+        // seeking again right away would stutter forever. Give the faster
+        // playback rate a chance first, for longer after every attempt.
+        state.hardSeekUntil = now + Math.min(HARD_SEEK_COOLDOWN_MS * 2 ** (state.hardSeekStreak || 0), 20000);
+        state.hardSeekStreak = (state.hardSeekStreak || 0) + 1;
         video.currentTime = expected;
         state.lastSyncServerTs = serverNow;
         state.lastSyncPosition = expected;
@@ -127,9 +135,33 @@
     video.playbackRate = rate;
   };
 
+  // Tells the room how this participant is doing. Shown as the dot next to
+  // their name, so only changes worth seeing are sent.
+  const STATUS_INTERVAL_MS = 2000;
+  let statusCheckedAt = 0;
+  const reportStatus = () => {
+    if (!state.inRoom || !state.participants) return;
+    const now = utils.nowMs();
+    if (now - statusCheckedAt < STATUS_INTERVAL_MS) return;
+    statusCheckedAt = now;
+    const video = state.currentVideoElement || utils.getVideo();
+    let status = 'synced';
+    if (!video || state.waitingForTitle || playback.isVideoPage?.() === false) status = 'idle';
+    else if (!video.paused && (state.isBuffering || !utils.isVideoReady())) status = 'buffering';
+    else if (!state.isHost && state.isDriftCorrecting && Math.abs(state.currentDrift) > 1) status = 'syncing';
+    if (status === state.reportedStatus) return;
+    if (JWP.actions?.send?.('client_status', { status })) state.reportedStatus = status;
+  };
+
   const syncLoop = () => {
     const video = state.currentVideoElement || utils.getVideo();
     if (!video) return;
+    // Without this, somebody who reconnected or already had the title open
+    // never reports ready, and every Play waits for them.
+    if (state.inRoom && !state.isHost && video.readyState >= 2
+        && (!state.roomMediaId || utils.getCurrentItemId?.() === state.roomMediaId)) {
+      notifyReady();
+    }
     if (!state.inRoom || state.isHost) {
       state.isDriftCorrecting = false;
       if (video.playbackRate !== 1) video.playbackRate = 1;
@@ -155,5 +187,5 @@
     applySyncCorrection(drift, abs, video, expected, serverNow);
   };
 
-  Object.assign(playback, { watchReady, syncLoop });
+  Object.assign(playback, { watchReady, syncLoop, reportStatus });
 })();

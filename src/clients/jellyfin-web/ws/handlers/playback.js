@@ -16,6 +16,12 @@
     return Number.isFinite(envelopeTs) ? envelopeTs : utils.getServerNow();
   };
 
+  const startPlayback = (video) => {
+    utils.playVideo(video).then((started) => {
+      if (!started && state.isHost) state.coordinatedPlayStarting = false;
+    });
+  };
+
   const handlePlayerPlay = (msg, video) => {
     const targetTs = msg.payload.target_server_ts || msg.server_ts || utils.getServerNow();
     state.lastSyncPlayState = 'playing';
@@ -34,9 +40,7 @@
           state.coordinatedPlayPending = false;
           state.coordinatedPlayStarting = true;
         }
-        video.play().catch(() => {
-          if (state.isHost) state.coordinatedPlayStarting = false;
-        });
+        startPlayback(video);
       });
     } else {
       state.syncStatus = 'syncing';
@@ -45,9 +49,7 @@
         state.coordinatedPlayPending = false;
         state.coordinatedPlayStarting = true;
       }
-      video.play().catch(() => {
-        if (state.isHost) state.coordinatedPlayStarting = false;
-      });
+      startPlayback(video);
     }
     if (!state.isHost) ui.showToast('Host resumed playback');
   };
@@ -65,6 +67,7 @@
       state.pendingActionTimer = null;
     }
     if (ui.updateSyncIndicator) ui.updateSyncIndicator();
+    ui.dismissPlayPrompt?.();
     video.pause();
     ui.showToast('Host paused playback');
   };
@@ -76,7 +79,7 @@
     state.lastSyncPosition = msg.payload.position;
     if (hostPlayState === 'playing') {
       state.syncCooldownUntil = utils.nowMs() + 2000;
-      video.play().catch(() => {});
+      utils.playVideo(video);
     }
   };
 

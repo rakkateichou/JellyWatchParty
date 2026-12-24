@@ -34,6 +34,9 @@
       state.invitePromise = null;
     }
     state.participantCount = msg.payload.participant_count;
+    state.lastParticipantCount = state.participantCount;
+    state.participants = Array.isArray(msg.payload.participants) ? msg.payload.participants : null;
+    state.roomTracks = msg.payload.state || null;
     if (!state.clientId && msg.client) {
       state.clientId = msg.client;
     }
@@ -92,6 +95,9 @@
       ? playbackState.position
       : 0;
     state.lastSyncPlayState = playbackState.play_state || 'paused';
+    if (playbackState.audio_stream_index != null || playbackState.subtitle_stream_index != null) {
+      state.roomTracks = playbackState;
+    }
   };
 
   const applyInitialTracks = (payload, mediaId) => {
@@ -125,7 +131,7 @@
     // play/pause decision have been written to the native player.
     if (joining) finishRoomJoin();
     if (hostPlaying) {
-      video.play().catch(() => ui.showToast?.('Tap Play to continue the watch party.'));
+      utils.playVideo(video);
     } else if (!video.paused) {
       video.pause();
     }
@@ -212,6 +218,15 @@
       gap: targetPos - video.currentTime,
       play_state: msg.payload.state.play_state
     });
+    if (Math.abs(video.currentTime - targetPos) <= SEEK_THRESHOLD && !state.roomJoinActive) {
+      // Preserve steady-state playback when the room snapshot is already close,
+      // as after a short reconnect: the drift control closes the gap without a
+      // visible jump. Entry uses the tighter threshold in applyAuthoritativePlayback.
+      utils.startSyncing();
+      if (hostPlaying && video.paused) utils.playVideo(video);
+      else if (!hostPlaying && !video.paused) video.pause();
+      return;
+    }
     if (hostPlaying) {
       const { INITIAL_SYNC_COOLDOWN_MS, INITIAL_SYNC_MAX_MS } = JWP.constants;
       const now = utils.nowMs();
@@ -220,14 +235,6 @@
       state.syncCooldownUntil = now + INITIAL_SYNC_COOLDOWN_MS;
       state.initialSyncTargetPos = targetPos;
       utils.log('CLIENT', { type: 'initial_sync_started', cooldown: INITIAL_SYNC_COOLDOWN_MS, max: INITIAL_SYNC_MAX_MS, targetPos });
-    }
-    if (Math.abs(video.currentTime - targetPos) <= SEEK_THRESHOLD && !state.roomJoinActive) {
-      // Preserve steady-state playback when the room snapshot is already close;
-      // entry uses the tighter threshold in applyAuthoritativePlayback.
-      utils.startSyncing();
-      if (hostPlaying && video.paused) video.play().catch(() => {});
-      else if (!hostPlaying && !video.paused) video.pause();
-      return;
     }
     applyAuthoritativePlayback(video, targetPos, hostPlaying);
   };
@@ -261,7 +268,7 @@
     if (msg.payload?.media_id) {
       applyInitialTracks(msg.payload, msg.payload.media_id);
     }
-    if (!video) return;
+    if (!video || !msg.payload) return;
     if (msg.payload?.play_state === 'paused' && state.pendingPlayUntil) {
       if (state.pendingActionTimer) clearTimeout(state.pendingActionTimer);
       state.pendingActionTimer = null;
@@ -275,9 +282,13 @@
     }
     if (msg.payload.play_state === 'playing' && video.paused) {
       utils.startSyncing();
-      video.play().catch(() => {});
-      state.lastSyncServerTs = utils.getServerNow();
-      state.lastSyncPosition = video.currentTime;
+      utils.playVideo(video);
+      // Follow the host's position from the first frame. Measuring from where
+      // this video happens to stand would hide the gap until the next update.
+      state.lastSyncServerTs = positionServerTs(msg);
+      state.lastSyncPosition = typeof msg.payload.position === 'number'
+        ? msg.payload.position
+        : video.currentTime;
       state.syncCooldownUntil = utils.nowMs() + 2000;
       return;
     } else if (msg.payload.play_state === 'paused' && !video.paused) {
@@ -286,6 +297,7 @@
       state.isInitialSync = false;
       state.initialSyncUntil = 0;
       state.initialSyncTargetPos = 0;
+      ui.dismissPlayPrompt?.();
       video.pause();
     }
     if (state.isBuffering || !utils.isVideoReady()) return;

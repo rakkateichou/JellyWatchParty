@@ -131,7 +131,9 @@
     return {
       id: match.Id,
       supportsRemoteControl: match.SupportsRemoteControl !== false,
-      nowPlayingItemId: normalizeItemId(match.NowPlayingItem && match.NowPlayingItem.Id)
+      nowPlayingItemId: normalizeItemId(match.NowPlayingItem && match.NowPlayingItem.Id),
+      audioStreamIndex: match.PlayState?.AudioStreamIndex ?? null,
+      subtitleStreamIndex: match.PlayState?.SubtitleStreamIndex ?? null
     };
   };
 
@@ -154,7 +156,14 @@
     try {
       const session = await getOwnSession();
       const id = session && session.nowPlayingItemId;
-      if (id && JWP.state) JWP.state.serverNowPlayingId = id;
+      if (id && JWP.state) {
+        JWP.state.serverNowPlayingId = id;
+        JWP.state.serverTracks = {
+          itemId: id,
+          audio: session.audioStreamIndex,
+          subtitle: session.subtitleStreamIndex ?? -1
+        };
+      }
       return id || null;
     } catch (e) {
       return null;
@@ -162,7 +171,9 @@
   };
 
   const clearServerNowPlaying = () => {
-    if (JWP.state) JWP.state.serverNowPlayingId = '';
+    if (!JWP.state) return;
+    JWP.state.serverNowPlayingId = '';
+    JWP.state.serverTracks = null;
   };
 
   // Async variant of getCurrentItemId: when local detection fails, asks the
@@ -179,7 +190,38 @@
     return (JWP.state && JWP.state.serverNowPlayingId) || null;
   };
 
+  // Name and poster of a library item, fetched once per item.
+  const itemInfo = new Map();
+  const getItemInfo = (itemId) => {
+    const id = normalizeItemId(itemId);
+    const userId = getUserId();
+    if (!id || !userId || typeof window.ApiClient?.getItem !== 'function') return Promise.resolve(null);
+    if (!itemInfo.has(id)) {
+      if (itemInfo.size > 100) itemInfo.clear();
+      const pending = Promise.resolve(window.ApiClient.getItem(userId, id)).then((item) => {
+        if (!item?.Name) return null;
+        const episode = item.SeriesName
+          ? `${item.SeriesName} · ${item.ParentIndexNumber != null && item.IndexNumber != null
+            ? `S${item.ParentIndexNumber}:E${item.IndexNumber} ` : ''}${item.Name}`
+          : item.Name;
+        const poster = item.SeriesId && item.SeriesPrimaryImageTag
+          ? { id: item.SeriesId, tag: item.SeriesPrimaryImageTag }
+          : item.ImageTags?.Primary ? { id, tag: item.ImageTags.Primary } : null;
+        return {
+          title: episode,
+          image: poster ? `${utils.getItemImageUrl(poster.id, poster.tag)}&fillHeight=120` : ''
+        };
+      }).catch(() => {
+        itemInfo.delete(id);
+        return null;
+      });
+      itemInfo.set(id, pending);
+    }
+    return itemInfo.get(id);
+  };
+
   Object.assign(utils, {
+    getItemInfo,
     getCurrentItem,
     getCurrentItemId,
     resolveCurrentItemId,

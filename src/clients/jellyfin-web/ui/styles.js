@@ -11,7 +11,8 @@
     html.jwp-party-guest #jwp-chat-reopen, html.jwp-party-guest #jwp-chat-reopen *,
     html.jwp-party-guest #jwp-playback-status, html.jwp-party-guest #jwp-playback-status *,
     html.jwp-party-guest #jwp-guest-screen, html.jwp-party-guest #jwp-waiting-player,
-    html.jwp-party-guest .jwp-toast-system,
+    html.jwp-party-guest :is(#jwp-system-toasts, .jwp-toast-container, .jwp-modal-overlay, #jwp-play-prompt),
+    html.jwp-party-guest :is(#jwp-system-toasts, .jwp-toast-container, .jwp-modal-overlay, #jwp-play-prompt) *,
     html.jwp-party-guest #jwp-waiting-player *,
     html.jwp-party-guest.jwp-guest-playing :is(.videoPlayerContainer, .videoOsd, .videoOsdBottom, .osdHeader, .dialogContainer, .actionSheet, .jwp-shared-cursor, .jwp-shared-cursor-trail),
     html.jwp-party-guest.jwp-guest-playing :is(.videoPlayerContainer, .videoOsd, .videoOsdBottom, .osdHeader, .dialogContainer, .actionSheet, .jwp-shared-cursor, .jwp-shared-cursor-trail) * { visibility: visible !important; }
@@ -231,8 +232,21 @@
       opacity: 1;
       transition: opacity .3s ease-out;
     }
+    html.jwp-chat-unread #jwp-chat-reopen::after {
+      content: '';
+      position: absolute;
+      top: -.1rem;
+      right: -.1rem;
+      width: .65rem;
+      height: .65rem;
+      border: 2px solid #000;
+      border-radius: 50%;
+      background: #e3a75f;
+    }
     .skinHeader .headerRight #jwp-chat-reopen {
-      position: static;
+      position: relative;
+      top: auto;
+      right: auto;
       flex: 0 0 2.25rem;
       order: 99;
       margin-inline-start: .6rem;
@@ -258,6 +272,17 @@
       background: rgba(12,16,22,.88); color: #fff; font: 500 .9rem/1.4 system-ui,sans-serif;
     }
     #jwp-playback-status[hidden] { display: none !important; }
+    #jwp-play-prompt {
+      position: fixed; top: 50%; left: calc((100vw - var(--jwp-dock-width, 0px)) / 2);
+      transform: translate(-50%, -50%); z-index: 20003;
+      display: inline-flex; align-items: center; gap: .6rem;
+      min-height: 3.25rem; padding: .8rem 1.4rem .8rem 1.1rem;
+      border: 0; border-radius: 999px; background: #fff; color: #0b0b0c;
+      font: 650 1.05rem/1.2 system-ui, sans-serif; cursor: pointer;
+      box-shadow: 0 .5rem 2rem rgba(0, 0, 0, .55);
+    }
+    #jwp-play-prompt:hover { background: #e9e9ec; }
+    #jwp-play-prompt:focus-visible { outline: 3px solid #e3a75f; outline-offset: 3px; }
     #jwp-playback-status .jwp-sync-spinner { flex: 0 0 auto; border: 2px solid rgba(255,255,255,.25); border-top-color: #e3a75f; }
     #jwp-playback-countdown { font-variant-numeric: tabular-nums; }
     #jwp-playback-cancel { padding: .3rem .55rem; border: 1px solid rgba(255,255,255,.3); border-radius: .4rem; background: transparent; color: inherit; font: inherit; cursor: pointer; }
@@ -359,6 +384,26 @@
     }
     .jwp-room-actions { display: flex; align-items: center; flex: 0 0 auto; gap: .45rem; }
     .jwp-participants-list { min-width: 0; color: var(--jwp-muted); font-size: .78rem; font-weight: 650; }
+    .jwp-people {
+      flex-shrink: 0;
+      max-height: 4.6rem;
+      padding: .65rem 0;
+      overflow-y: auto;
+      border-bottom: 1px solid var(--jwp-border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: .35rem .9rem;
+      transition: opacity .3s ease;
+    }
+    .jwp-people[hidden] { display: none; }
+    .jwp-offline .jwp-people { opacity: .4; }
+    .jwp-person { min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: .4rem; font-size: .82rem; }
+    .jwp-person .jwp-sync-dot { flex: 0 0 auto; }
+    .jwp-person .jwp-icon { flex: 0 0 auto; width: .85rem; height: .85rem; color: var(--jwp-muted); }
+    .jwp-person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--jwp-user-color, var(--jwp-text)); font-weight: 650; }
+    .jwp-room-poster { flex: 0 0 2.35rem; align-self: stretch; min-height: 3.4rem; border-radius: .4rem; background: var(--jwp-surface-hover) center / cover no-repeat; }
+    .jwp-room-text { flex: 1; min-width: 0; }
+    .jwp-room-title { margin-top: .1rem; color: var(--jwp-text); font-size: .76rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .jwp-room-item {
       min-height: 3.35rem;
       margin-bottom: .55rem;
@@ -456,7 +501,7 @@
       gap: .45rem;
     }
     .jwp-invite-btn .material-icons { font-size: 1.05rem; }
-    .jwp-invite-btn:disabled { opacity: .55; cursor: wait; transform: none; }
+    .jwp-btn:disabled { opacity: .55; cursor: wait; transform: none; }
     .jwp-input,
     .jwp-select,
     #jwp-chat-input {
@@ -610,7 +655,17 @@
     .jwp-sync-spinner { width: .75rem; height: .75rem; border: 2px solid var(--jwp-border); border-top-color: #e3a75f; border-radius: 50%; animation: jwp-spin .8s linear infinite; }
     @keyframes jwp-spin { to { transform: rotate(360deg); } }
     /* Chat styles */
-    #jwp-chat-section { height: 180px; display: flex; flex-direction: column; }
+    #jwp-chat-section { position: relative; height: 180px; display: flex; flex-direction: column; }
+    #jwp-chat-newer {
+      align-self: center; flex-shrink: 0; margin: -2.6rem 0 .45rem; z-index: 1;
+      display: inline-flex; align-items: center; gap: .35rem;
+      min-height: 2.15rem; padding: .3rem .8rem;
+      border: 1px solid var(--jwp-border-strong); border-radius: 999px;
+      background: var(--jwp-accent-strong); color: var(--jwp-accent-ink);
+      font: inherit; font-size: .78rem; font-weight: 700; cursor: pointer;
+    }
+    #jwp-chat-newer[hidden] { display: none; }
+    #jwp-chat-newer .jwp-icon { width: .95rem; height: .95rem; }
     #jwp-chat-messages { flex: 1; overflow-y: auto; padding: .8rem 0 .25rem; font-size: 1rem; scrollbar-color: rgba(188, 208, 229, .28) transparent; }
     .jwp-chat-system {
       max-width: 90%;
@@ -743,7 +798,6 @@
       font-weight: 700;
     }
     #jwp-chat-send:hover { background: var(--jwp-action-hover); }
-    .jwp-chat-badge { display: none; margin-left: .25rem; padding: .1rem .35rem; border-radius: 999px; background: rgba(190, 57, 67, .8); color: #fff; font-size: .62rem; }
     .jwp-meta { color: var(--jwp-faint) !important; font-size: .64rem !important; }
     .jwp-global-btn-legacy {
       margin-right: 10px;
@@ -813,11 +867,18 @@
     }
     .jwp-toast-username { margin-right: .4rem; color: var(--jwp-user-color, #a9d2ed); font-weight: 700; }
     .jwp-toast-text { color: #e6ebf2; word-wrap: break-word; }
+    /* Near the top of the picture: readable without covering faces or subtitles. */
+    #jwp-system-toasts {
+      position: fixed; top: max(4.5rem, env(safe-area-inset-top)); left: calc((100vw - var(--jwp-dock-width, 0px)) / 2);
+      transform: translateX(-50%); z-index: 41000;
+      width: max-content; max-width: min(32rem, calc(100vw - var(--jwp-dock-width, 0px) - 2rem));
+      display: flex; flex-direction: column; align-items: center; gap: .5rem; pointer-events: none;
+    }
     .jwp-toast-system {
-      position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      pointer-events: auto; line-height: 1.4; overflow-wrap: anywhere;
       padding: .75rem 1.15rem; border: 1px solid rgba(190, 207, 229, .16);
       border-radius: .8rem; background: rgba(23, 33, 48, .96); color: #e6ebf2;
-      font-size: .8rem; z-index: 30000;
+      font: 500 .9rem/1.4 system-ui, sans-serif;
       -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
       box-shadow: 0 .5rem 1.8rem rgba(0,0,0,.35); cursor: pointer;
       animation: jwp-toast-system-in 0.3s ease-out;
@@ -906,21 +967,30 @@
       to { opacity: 0; transform: translateX(20px); }
     }
     @keyframes jwp-toast-system-in {
-      from { opacity: 0; transform: translate(-50%, -50%) scale(0.9); }
-      to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+      from { opacity: 0; transform: translateY(-.5rem); }
+      to { opacity: 1; transform: none; }
     }
     @keyframes jwp-toast-system-out {
-      from { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-      to { opacity: 0; transform: translate(-50%, -50%) scale(0.9); }
+      from { opacity: 1; transform: none; }
+      to { opacity: 0; transform: translateY(-.5rem); }
     }
     /* Confirmation modal */
     .jwp-modal-overlay {
       position: fixed; inset: 0; background: rgba(5, 9, 15, .68);
       z-index: 40000; display: flex; align-items: center; justify-content: center;
       -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
-      animation: jwp-toast-system-in 0.2s ease-out;
+      animation: jwp-fade-in 0.2s ease-out;
     }
+    @keyframes jwp-fade-in { from { opacity: 0; } }
     .jwp-modal {
+      /* The panel's colours don't reach out here. */
+      --jwp-text: #e6ebf2; --jwp-muted: #a9b4c3; --jwp-faint: #6f7b8c;
+      --jwp-border: rgba(190, 207, 229, .16); --jwp-border-strong: rgba(190, 207, 229, .26);
+      --jwp-accent: #b7d5e9; --jwp-accent-strong: #dce8f5; --jwp-accent-ink: #101722;
+      --jwp-action-bg: rgba(132, 171, 202, .16); --jwp-action-hover: rgba(148, 186, 216, .24);
+      --jwp-input-bg: rgba(6, 12, 20, .42); --jwp-input-focus: rgba(9, 17, 27, .65);
+      --jwp-focus: rgba(171, 210, 238, .9);
+      --jwp-danger: #ff9da4; --jwp-danger-bg: rgba(190, 57, 67, .18); --jwp-danger-hover: rgba(205, 65, 76, .27);
       width: min(430px, calc(100vw - 32px)); padding: 1.15rem;
       border: 1px solid rgba(190, 207, 229, .16); border-radius: 1rem;
       background: linear-gradient(180deg, rgba(30, 40, 54, .985), rgba(13, 20, 30, .99));

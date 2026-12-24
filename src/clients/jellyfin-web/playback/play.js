@@ -223,7 +223,8 @@
     const params = new URLSearchParams({
       playCommand: 'PlayNow',
       itemIds: itemId,
-      startPositionTicks: String(toStartTicks(startPos))
+      startPositionTicks: String(toStartTicks(startPos)),
+      ...playback.takeInitialTracks?.()
     });
     const path = `/Sessions/${encodeURIComponent(session.id)}/Playing?${params.toString()}`;
     try {

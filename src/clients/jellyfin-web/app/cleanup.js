@@ -19,26 +19,16 @@
     }
   };
 
-  const cleanupVideo = () => {
-    if (state.currentVideoElement && state.videoListeners) {
-      const video = state.currentVideoElement;
-      const listeners = state.videoListeners;
-      if (listeners.waiting) video.removeEventListener('waiting', listeners.waiting);
-      if (listeners.canplay) video.removeEventListener('canplay', listeners.canplay);
-      if (listeners.playing) video.removeEventListener('playing', listeners.playing);
-      if (listeners.play) video.removeEventListener('play', listeners.play);
-      if (listeners.pause) video.removeEventListener('pause', listeners.pause);
-      if (listeners.seeked) video.removeEventListener('seeked', listeners.seeked);
-      state.videoListeners = null;
-      state.currentVideoElement = null;
-    }
-  };
-
   const cleanup = () => {
     JWP.chat?.destroyEmoteAutocomplete?.();
     JWP.ui?.cleanupPlaybackStatus?.();
     const lc = JWP._lifecycle;
-    if (lc) lc.clearAllIntervals();
+    JWP.ui?.unbindLobbyDismiss?.();
+    if (lc) {
+      lc.clearAllIntervals();
+      window.removeEventListener?.('online', lc.wake);
+      document.removeEventListener?.('visibilitychange', lc.wake);
+    }
     if (JWP.ui && JWP.ui.disconnectToolbarObserver) JWP.ui.disconnectToolbarObserver();
     if (state.pendingActionTimer) {
       clearTimeout(state.pendingActionTimer);
@@ -59,7 +49,7 @@
       state.ws = null;
     }
     cleanupPanel();
-    cleanupVideo();
+    JWP.playback?.cleanupVideoListeners?.();
     if (JWP.cursor && JWP.cursor.cleanup) JWP.cursor.cleanup();
     if (JWP.p2p?.reset) JWP.p2p.reset();
     state.bound = false;

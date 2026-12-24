@@ -5,7 +5,6 @@
   const MAX_MESSAGE_LENGTH = 500;
 
   const send = (text) => {
-    console.log('[JellyWatchParty] Chat.send called with:', text);
     const nickname = String(JWP.state.chatNickname || '').trim();
     if (!nickname) {
       JWP.ui.showToast('Choose a nickname before chatting');
@@ -18,16 +17,13 @@
       return false;
     }
     if (!JWP.state.ws || JWP.state.ws.readyState !== 1) {
-      console.log('[JellyWatchParty] Chat: Not connected');
-      JWP.ui.showToast('Not connected to server');
+      JWP.ui.showToast('Not connected right now. Your message is still here.');
       return false;
     }
     if (!JWP.state.roomId) {
-      console.log('[JellyWatchParty] Chat: Not in a room');
       JWP.ui.showToast('Not in a room');
       return false;
     }
-    console.log('[JellyWatchParty] Chat: Sending message to room', JWP.state.roomId);
     const payload = { text: trimmed, username: nickname };
     if (chat.replyTo?.roomId === JWP.state.roomId) payload.reply_to_id = chat.replyTo.id;
     try {
@@ -52,16 +48,12 @@
     updateBadge();
   };
 
+  // A dot on the arrow that brings the chat back.
   const updateBadge = () => {
-    const badge = document.getElementById('jwp-chat-badge');
-    if (badge) {
-      if (chat.unreadCount > 0) {
-        badge.textContent = chat.unreadCount > 99 ? '99+' : chat.unreadCount;
-        badge.style.display = 'inline-block';
-      } else {
-        badge.style.display = 'none';
-      }
-    }
+    const unread = chat.unreadCount > 0;
+    document.documentElement?.classList?.toggle('jwp-chat-unread', unread);
+    const label = unread ? 'Show chat, new messages' : 'Show chat';
+    document.getElementById('jwp-chat-reopen')?.setAttribute?.('aria-label', label);
   };
 
   Object.assign(chat, { send, isChatVisible, markRead, updateBadge });
