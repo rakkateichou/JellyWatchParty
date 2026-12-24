@@ -150,7 +150,7 @@ signals.
 `render(forceFullRender?)` — the main panel render, skipping a full
 re-render if already showing the right view (lobby vs. in-room) and
 just refreshing indicators/lists instead. `renderLobby(panel)` builds
-the room list, "Create Room" button, and the Host Bridge section (see
+the room list, "Create room" button, and the Host Bridge section (see
 [Host Bridge]({{ '/technical/host-bridge/' | relative_url }})). `renderRoom(panel)` builds the in-room
 view (name, participants, sync indicator, chat, RTT, leave/close
 button). Also `injectOsdButton()` (button in the video OSD controls)

@@ -85,7 +85,7 @@ does **not** start with `"Jellyfin Web"`, `"Jellyfin Desktop"`, or
 `"Jellyfin Media Player"` (prefix match, since `Client` includes a
 trailing version — e.g. `"Jellyfin Web 10.11.11"`,
 `"Jellyfin Desktop 3.0.0-dev"`). Those three already run the injected
-script and can host normally via "Create Room", so they're excluded
+script and can host normally via "Create room", so they're excluded
 from the bridge picker to avoid clutter.
 
 `StartBridgeAsync(sessionId)` creates a `SessionHostBridge` for the

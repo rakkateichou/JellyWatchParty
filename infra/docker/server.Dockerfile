@@ -1,5 +1,5 @@
 # Build stage
-FROM rust:1.88-alpine AS builder
+FROM rust:1.100-alpine AS builder
 
 # Build mode: "dev" (fast compile, debug) or "release" (optimized)
 ARG BUILD_MODE=dev
@@ -39,7 +39,7 @@ RUN touch src/main.rs && \
     fi
 
 # Runtime stage
-FROM alpine:3.21
+FROM alpine:3.25
 
 # Install curl for healthcheck and ca-certificates for HTTPS
 RUN apk add --no-cache ca-certificates curl && \

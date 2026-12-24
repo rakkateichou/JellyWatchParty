@@ -1,4 +1,7 @@
 using JellyWatchParty.Plugin.Controllers;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace JellyWatchParty.Plugin.Tests;
@@ -20,4 +23,23 @@ public class ClientBundleTests
         Assert.StartsWith("\"", etag);
         Assert.Equal(etag, JellyWatchPartyController.LoadScriptFromResource().ETag);
     }
+
+    [Fact]
+    public void ReturningBrowsersKeepTheirCopyAndOnlyAskWhetherItIsCurrent()
+    {
+        var first = Controller();
+        first.GetClientScript();
+        var headers = first.Response.Headers;
+        Assert.Equal("no-cache", headers.CacheControl.ToString());
+
+        var second = Controller();
+        second.Request.Headers.IfNoneMatch = headers.ETag;
+        var answer = Assert.IsType<StatusCodeResult>(second.GetClientScript());
+        Assert.Equal(StatusCodes.Status304NotModified, answer.StatusCode);
+    }
+
+    private static JellyWatchPartyController Controller() => new(NullLogger<JellyWatchPartyController>.Instance, null!)
+    {
+        ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+    };
 }

@@ -78,6 +78,18 @@ public class JellyWatchPartyController : ControllerBase
     }
 
     /// <summary>
+    /// The client is updated independently of Jellyfin's own web bundle, so
+    /// browsers have to ask on every load whether theirs is still current. They
+    /// may keep a copy, though: "no-store" would make them download the whole
+    /// bundle each time, with an ETag nobody could ever send back.
+    /// </summary>
+    private void SetRevalidatingCacheHeaders(string etag)
+    {
+        Response.Headers["Cache-Control"] = "no-cache";
+        Response.Headers["ETag"] = etag;
+    }
+
+    /// <summary>
     /// Returns the JellyWatchParty client JavaScript.
     /// Supports ETag caching for efficient client-side caching.
     /// </summary>
@@ -97,13 +109,7 @@ public class JellyWatchPartyController : ControllerBase
         }
 
         // Set cache headers
-        // These modules are tiny and are updated independently of Jellyfin's
-        // own web bundle. Revalidate every load so a service worker or browser
-        // cannot keep an older watch-party UI after a plugin deployment.
-        Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
-        Response.Headers["Pragma"] = "no-cache";
-        Response.Headers["Expires"] = "0";
-        Response.Headers["ETag"] = etag;
+        SetRevalidatingCacheHeaders(etag);
 
         return Content(content, "text/javascript");
     }
@@ -139,10 +145,7 @@ public class JellyWatchPartyController : ControllerBase
                 return StatusCode(304);
             }
 
-            Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
-            Response.Headers["Pragma"] = "no-cache";
-            Response.Headers["Expires"] = "0";
-            Response.Headers["ETag"] = etag;
+            SetRevalidatingCacheHeaders(etag);
 
             return Content(content, "text/javascript");
         }

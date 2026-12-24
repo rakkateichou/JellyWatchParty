@@ -46,7 +46,7 @@ src/
 ## Module: `main.rs`
 
 ### Description
-Application entry point. Configures the Warp server and routes.
+Application entry point. Configures the axum server and routes.
 
 ### Main Function
 
@@ -57,17 +57,12 @@ async fn main() {
     let clients: Clients = Arc::new(RwLock::new(HashMap::new()));
     let rooms: Rooms = Arc::new(RwLock::new(HashMap::new()));
 
-    // WebSocket route: GET /ws
-    let ws_route = warp::path("ws")
-        .and(warp::ws())
-        .and(clients_filter)
-        .and(rooms_filter)
-        .map(|ws, clients, rooms| {
-            ws.on_upgrade(|socket| client_connection(socket, clients, rooms))
-        });
+    // GET /ws and GET /health, see routes.rs
+    let app = build_router(clients, rooms, jwt_config, allowed_origins);
 
     // Listen on 0.0.0.0:3000
-    warp::serve(ws_route).run(([0, 0, 0, 0], 3000)).await;
+    let listener = TcpListener::bind(("0.0.0.0", 3000)).await?;
+    axum::serve(listener, app).await?;
 }
 ```
 
@@ -417,7 +412,7 @@ pub fn validate_token(token: &str, secret: &str) -> Result<Claims, Error> {
 
 1. **RwLock**: Read-heavy workload; multiple readers, exclusive writer
 2. **No deadlock**: Only one lock acquired at a time per handler
-3. **Message cloning**: `warp_msg.clone()` for efficient broadcasting
+3. **Shared frames**: a broadcast is serialized once and cloned per client
 4. **Bounded channels**: Backpressure via bounded `mpsc::Sender` per client
 
 ## Reconnect and Room Lifecycle {#reconnect-and-room-lifecycle}

@@ -281,18 +281,36 @@ Send a text message to the room.
 - `"Chat message too long (max 500 characters)"` - Text exceeds limit
 - `"Room ID required for chat"` - Missing room ID
 
+### `set_name`
+
+Changes the sender's display name for everyone in the room. Payload:
+`{ "user_name": "Ann" }`.
+
+### `client_status`
+
+How the sender's playback is doing, shown to the room as a coloured dot.
+Payload: `{ "status": "synced" }`, one of `synced`, `syncing`, `buffering` or
+`idle`.
+
+Session servers before 1.14 answer both with an "Unknown message type" error.
+Send them only after a `room_state` that has a `participants` list.
+
 ## Server → Client Messages
 
 ### `client_hello`
 
-Sent immediately after WebSocket connection.
+Sent immediately after WebSocket connection, and again when a reconnect took
+back an earlier seat. `resume_secret` is what takes it back: send it as
+`auth.payload.resume_secret` on the next connection. It changes with every
+hello. Keep it in memory only and never log it.
 
 ```json
 {
   "type": "client_hello",
   "client": "uuid-client-id",
   "payload": {
-    "client_id": "uuid-client-id"
+    "client_id": "uuid-client-id",
+    "resume_secret": "random-secret"
   },
   "ts": 1678900000000,
   "server_ts": 1678900000000
@@ -361,14 +379,22 @@ dropped-connection reconnect (see
 
 ### `participants_update`
 
-Participant count update.
+Somebody joined, reconnected, was renamed or changed status. `joined` is there
+only for a new face, not for a reconnect. `room_state`, `client_left` and
+`host_changed` carry the same `participants` list.
 
 ```json
 {
   "type": "participants_update",
   "room": "uuid-room-id",
   "payload": {
-    "participant_count": 4
+    "participant_count": 2,
+    "host_id": "uuid-host-id",
+    "participants": [
+      { "id": "uuid-host-id", "name": "Ann", "is_host": true, "status": "synced" },
+      { "id": "uuid-client-id", "name": "Bob", "is_host": false, "status": null }
+    ],
+    "joined": { "id": "uuid-client-id", "name": "Bob" }
   },
   "ts": 1678900000000,
   "server_ts": 1678900000000
@@ -452,6 +478,8 @@ A participant left the room.
 | Payload Field | Type | Description |
 |---------------|------|-------------|
 | `participant_count` | number | Updated participant count after the client left |
+| `name` | string | Display name of whoever left |
+| `participants` | array | Everybody still in the room, see `participants_update` |
 
 ### `host_changed`
 
