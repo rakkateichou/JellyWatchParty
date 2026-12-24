@@ -63,6 +63,19 @@
     return style.display !== 'none' && (style.visibility !== 'hidden' || covered);
   };
 
+  // After the room moves on, the page can already show the new title while the
+  // player still holds the one before it. The same <video> may be used for
+  // both, so tell them apart by what it has loaded.
+  const isPreviousTitle = (video) => {
+    const previous = JWP.state.previousTitle;
+    if (!previous || !video) return false;
+    const playerRoute = /^#\/(?:video|playback)(?:[/?]|$)/i.test(window.location.hash || '');
+    if (video === previous.video && (video.currentSrc || '') === previous.src
+        && !(playerRoute && utils.getCurrentItemId() === JWP.state.roomMediaId)) return true;
+    JWP.state.previousTitle = null;
+    return false;
+  };
+
   const openReadyPlayer = (video) => {
     if (!JWP.state.roomJoinActive || !video || video.readyState < 2) return;
     if (/^#\/(?:video|playback)(?:[/?]|$)/i.test(window.location.hash || '')) return;
@@ -78,13 +91,17 @@
     const normalizedItemId = utils.normalizeItemId?.(itemId) || itemId;
     if ((utils.normalizeItemId?.(utils.getCurrentItemId()) || utils.getCurrentItemId()) !== normalizedItemId) return false;
     const state = JWP.state;
-    const button = document.querySelector(PLAY_BUTTON_SELECTOR);
-    if (!button || button.disabled) return false;
     // Jellyfin binds this handler before the item request completes. It keeps
     // the control hidden until its item model exists; clicking earlier throws
-    // and wastes a full launch cooldown before retrying.
-    if (button.classList?.contains('hide') || button.closest?.('.hide')) return false;
-    if (button.getClientRects && button.getClientRects().length === 0) return false;
+    // and wastes a full launch cooldown before retrying. The page of the title
+    // before this one can still be in the document too, hidden in the same way.
+    const usable = (candidate) => candidate && !candidate.disabled
+      && !candidate.classList?.contains('hide') && !candidate.closest?.('.hide')
+      && !(candidate.getClientRects && candidate.getClientRects().length === 0);
+    const button = document.querySelectorAll
+      ? [...document.querySelectorAll(PLAY_BUTTON_SELECTOR)].find(usable)
+      : document.querySelector(PLAY_BUTTON_SELECTOR);
+    if (!usable(button)) return false;
     const now = Date.now();
     if (state.nativeButtonItemId !== normalizedItemId) {
       state.nativeButtonItemId = normalizedItemId;
@@ -182,6 +199,10 @@
   // player normally opens well within this window; the id check in
   // ensurePlayback stops further attempts once it has.
   const PLAY_COMMAND_GUARD_MS = 15000;
+  // A session that can't take commands won't learn it within the 250 ms until
+  // the next attempt, so don't ask the server about it every time.
+  const NO_REMOTE_RETRY_MS = 3000;
+  let noRemoteUntil = 0;
   const TICKS_PER_SECOND = 10000000;
 
   const toStartTicks = (startPos) => {
@@ -203,7 +224,7 @@
       // appeared during the guard window, use the native launch path.
       return false;
     }
-    if (!utils.getOwnSession || !utils.apiFetch) return false;
+    if (!utils.getOwnSession || !utils.apiFetch || now < noRemoteUntil) return false;
     let session = null;
     try {
       session = await utils.getOwnSession();
@@ -211,7 +232,8 @@
       session = null;
     }
     if (!session || !session.id || session.supportsRemoteControl === false) {
-      console.warn('[JellyWatchParty] Playback fallback failed: own session not found');
+      noRemoteUntil = now + NO_REMOTE_RETRY_MS;
+      console.warn('[JellyWatchParty] This session takes no play command (yet), using the Play button');
       return false;
     }
     if (session.nowPlayingItemId === itemId) {
@@ -321,6 +343,8 @@
     isVideoPage,
     playItem,
     playViaSessionCommand,
+    clickNativePlayButton,
+    isPreviousTitle,
     ensurePlayback,
     openReadyPlayer,
     holdJoinPlayback,

@@ -80,7 +80,7 @@
       /[?&]id=([a-f0-9-]{32,36})/i,
       /\/items\/([a-f0-9-]{32,36})/i,
       /\/videos\/([a-f0-9-]{32,36})/i,
-      /id=([a-f0-9-]{32,36})/i
+      /[?&]itemId=([a-f0-9-]{32,36})/i
     ];
     for (const pattern of patterns) {
       const match = hash.match(pattern);

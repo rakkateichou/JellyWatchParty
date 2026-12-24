@@ -379,12 +379,13 @@ public class JellyWatchPartyController : ControllerBase
     /// <summary>
     /// Lists Jellyfin sessions eligible to be bridged in as an JellyWatchParty
     /// room host (i.e. sessions currently playing something), for the
-    /// in-player JellyWatchParty widget's host picker. Any logged-in user can
-    /// see this list and start/stop a bridge — session info (username,
+    /// in-player JellyWatchParty widget's host picker. Anybody with an account
+    /// (not an invited guest) can see this list and start/stop a bridge — session info (username,
     /// device, now-playing title) is not treated as private within a server.
     /// </summary>
     [HttpGet("Bridge/Sessions")]
     [Authorize]
+    [RefuseShareGuests]
     [Produces("application/json")]
     public ActionResult GetBridgeableSessions()
     {
@@ -421,6 +422,7 @@ public class JellyWatchPartyController : ControllerBase
     /// </summary>
     [HttpGet("Bridge/Status")]
     [Authorize]
+    [RefuseShareGuests]
     [Produces("application/json")]
     public ActionResult GetBridgeStatus()
     {
@@ -435,6 +437,7 @@ public class JellyWatchPartyController : ControllerBase
     /// <param name="sessionId">The Jellyfin session identifier to bridge.</param>
     [HttpPost("Bridge/{sessionId}/Start")]
     [Authorize]
+    [RefuseShareGuests]
     [Produces("application/json")]
     public async Task<ActionResult> StartBridge([FromRoute] string sessionId)
     {
@@ -463,6 +466,7 @@ public class JellyWatchPartyController : ControllerBase
     /// <param name="roomId">The JellyWatchParty room to follow.</param>
     [HttpPost("Bridge/{sessionId}/Follow")]
     [Authorize]
+    [RefuseShareGuests]
     [Produces("application/json")]
     public async Task<ActionResult> StartFollower([FromRoute] string sessionId, [FromQuery] string roomId)
     {
@@ -498,6 +502,7 @@ public class JellyWatchPartyController : ControllerBase
     /// <param name="sessionId">The Jellyfin session identifier to stop bridging.</param>
     [HttpPost("Bridge/{sessionId}/Stop")]
     [Authorize]
+    [RefuseShareGuests]
     [Produces("application/json")]
     public async Task<ActionResult> StopBridge([FromRoute] string sessionId)
     {

@@ -169,6 +169,7 @@
     roomName: '',
     roomHostId: '',
     isRoomOwner: false,
+    previousTitle: null, // {video, src} still in the player after the room moved on
     roomMediaId: '',
     inviteRoomId: '',
     inviteBaseUrl: '',
@@ -210,6 +211,7 @@
     // Authentication
     authToken: null,
     authEnabled: false,
+    partyRefused: false, // Jellyfin won't let this account near the party (an invited guest, usually)
     userId: '',
     userName: '',
     chatNickname: savedNickname,
