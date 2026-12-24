@@ -14,7 +14,7 @@
            │                                                       ▼
            │                                          ┌──────────────────────┐
            │  (for browsers: NO network calls           │  Session Server (Rust) │
-           │   between plugin backend and               │  warp-based WS server  │
+           │   between plugin backend and               │  axum-based WS server  │
            │   session server — only the browser        │  rooms/host/broadcast  │
            │   talks to it. One admin-triggered          └──────────────────────┘
            │   exception: HostBridgeManager can                     ▲
@@ -27,14 +27,14 @@
 
 ## 1. Rust session server — `src/server/`
 
-Built with `warp`. Key files:
+Built with `axum`. Key files:
 
 - `src/main.rs` — entry point; reads `HOST`/`PORT`/`ALLOWED_ORIGINS` env vars,
   spawns the zombie-cleanup background task, builds routes, starts the server.
   Default port `3000` (overridable via `PORT` env var — the user's deployment
   maps the host port to `3238`, purely a Docker port-mapping detail with no
   code-level assumption baked in).
-- `src/routes.rs` — warp filter definitions: `/ws` (WebSocket upgrade, with
+- `src/routes.rs` — the axum router: `/ws` (WebSocket upgrade, with
   origin-checking and — as of Round 10 — a `client_id` query param) and
   `/health`.
 - `src/ws/connection.rs` — per-connection lifecycle: registers or reattaches
@@ -102,7 +102,7 @@ C# plugin targeting the Jellyfin plugin ABI. Key files:
   Player"` (prefix match — `Client` includes a trailing version, e.g.
   `"Jellyfin Web 10.11.11"`, `"Jellyfin Desktop 3.0.0-dev"`, confirmed
   against a live server) — those already run the injected script and can
-  host via the normal "Create Room" button, so they're left out of the
+  host via the normal "Create room" button, so they're left out of the
   bridge picker to avoid clutter.
 - `Services/SessionHostBridge.cs` — one bridge: owns a `ClientWebSocket` to
   the session server for one Jellyfin session, translating its
