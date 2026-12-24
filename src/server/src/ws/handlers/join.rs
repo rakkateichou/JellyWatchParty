@@ -1,7 +1,9 @@
 use super::super::constants::MAX_CLIENTS_PER_ROOM;
 use super::super::dispatch::{is_authenticated, send_error};
 use super::super::validation::sanitize_name;
-use crate::messaging::{broadcast_to_room, build_room_state_payload, send_to_client};
+use crate::messaging::{
+    broadcast_participants, broadcast_room_list, build_room_state_payload, send_to_client,
+};
 use crate::types::{Client, Clients, IncomingMessage, Room, Rooms, WsMessage};
 use crate::utils::now_ms;
 use log::info;
@@ -31,6 +33,7 @@ fn notify_join(
     room: &Room,
     locked_clients: &HashMap<String, Client>,
     is_owner: bool,
+    is_new_member: bool,
 ) {
     send_to_client(
         client_id,
@@ -39,28 +42,13 @@ fn notify_join(
             msg_type: "room_state".to_string(),
             room: Some(room.room_id.clone()),
             client: Some(client_id.to_string()),
-            payload: Some(build_room_state_payload(room, room.clients.len(), is_owner)),
+            payload: Some(build_room_state_payload(room, locked_clients, is_owner)),
             ts: now_ms(),
             server_ts: Some(now_ms()),
         },
     );
-    broadcast_to_room(
-        room,
-        locked_clients,
-        &WsMessage {
-            msg_type: "participants_update".to_string(),
-            room: Some(room.room_id.clone()),
-            client: None,
-            payload: Some(serde_json::json!({
-                "participant_count": room.clients.len(),
-                "host_id": room.host_id,
-                "peer_ids": room.clients,
-            })),
-            ts: now_ms(),
-            server_ts: Some(now_ms()),
-        },
-        Some(client_id),
-    );
+    let joined = is_new_member.then_some(client_id);
+    broadcast_participants(room, locked_clients, joined, Some(client_id));
 }
 
 pub(in crate::ws) async fn handle_join_room(
@@ -138,7 +126,17 @@ pub(in crate::ws) async fn handle_join_room(
         room.host_id = client_id.to_string();
     }
     add_client_to_room(client_id, room, &mut locked_clients, &payload_name);
-    notify_join(client_id, room, &locked_clients, is_owner);
+    notify_join(
+        client_id,
+        room,
+        &locked_clients,
+        is_owner,
+        !is_existing_member,
+    );
+    drop(locked_clients);
+    drop(locked_rooms);
+    // Everyone still in the lobby sees the new head count.
+    broadcast_room_list(clients, rooms).await;
 }
 
 #[cfg(test)]
@@ -265,5 +263,50 @@ mod tests {
         assert!(room.dormant_since.is_none());
         let room_state = test_helpers::recv_msg(&mut guest_rx).unwrap();
         assert_eq!(room_state.payload.unwrap()["host_id"], "old-owner-client");
+    }
+
+    #[tokio::test]
+    async fn joining_updates_the_lobby_and_only_new_faces_are_announced() {
+        let clients = test_helpers::create_clients();
+        let rooms = test_helpers::create_rooms();
+        let mut host_rx = test_helpers::setup_room_with_host(
+            &mut *clients.write().await,
+            &mut *rooms.write().await,
+            "host",
+        );
+        let (guest, _guest_rx) = test_helpers::create_client_with_rx("ug", "Guest", true);
+        let (browsing, mut lobby_rx) = test_helpers::create_client_with_rx("ul", "Lobby", true);
+        {
+            let mut locked = clients.write().await;
+            locked.insert("guest".to_string(), guest);
+            locked.insert("browsing".to_string(), browsing);
+        }
+        let join = IncomingMessage {
+            msg_type: crate::types::ClientMessageType::JoinRoom,
+            room: Some("room-1".to_string()),
+            client: None,
+            payload: None,
+            ts: 0,
+            server_ts: None,
+        };
+
+        handle_join_room("guest", &join, &clients, &rooms).await;
+        let lobby = test_helpers::recv_msg(&mut lobby_rx).unwrap();
+        assert_eq!(lobby.payload.unwrap()[0]["count"], 2);
+        let update = test_helpers::recv_msg(&mut host_rx).unwrap();
+        assert_eq!(update.msg_type, "participants_update");
+        let payload = update.payload.unwrap();
+        assert_eq!(payload["joined"]["name"], "Guest");
+        assert_eq!(payload["participants"][1]["name"], "Guest");
+        while test_helpers::recv_msg(&mut host_rx).is_some() {}
+
+        // The same page joining again after a reconnect is not news.
+        handle_join_room("guest", &join, &clients, &rooms).await;
+        let payload = test_helpers::recv_msg(&mut host_rx)
+            .unwrap()
+            .payload
+            .unwrap();
+        assert!(payload.get("joined").is_none());
+        assert_eq!(payload["participant_count"], 2);
     }
 }

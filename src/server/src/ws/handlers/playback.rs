@@ -3,9 +3,12 @@ use super::super::constants::{
 };
 use super::super::pending_play::{all_ready, release_pending_play, schedule_pending_play};
 use super::super::validation::{is_valid_media_id, is_valid_play_state, is_valid_position};
-use crate::types::{ClientMessageType, Clients, IncomingMessage, PendingPlay, Room, Rooms};
+use crate::messaging::{broadcast_room_list, deliver};
+use crate::types::{
+    ClientMessageType, ClientSender, Clients, IncomingMessage, OutboundMessage, PendingPlay, Room,
+    Rooms,
+};
 use crate::utils::now_ms;
-use tokio::sync::mpsc;
 
 fn valid_audio_stream_index(payload: &serde_json::Value) -> Option<i64> {
     payload
@@ -121,9 +124,10 @@ fn should_process_state_update(room: &Room, payload: &serde_json::Value, current
     }
 
     let pos_diff = new_pos - room.state.position;
-    let in_command_cooldown =
-        room.last_command_ts > 0 && current_ts - room.last_command_ts < COMMAND_COOLDOWN_MS;
-    let too_frequent = current_ts - room.last_state_ts < MIN_STATE_UPDATE_INTERVAL_MS;
+    let in_command_cooldown = room.last_command_ts > 0
+        && current_ts.saturating_sub(room.last_command_ts) < COMMAND_COOLDOWN_MS;
+    // A scheduled Play dates the room state in the future, so never subtract raw.
+    let too_frequent = current_ts.saturating_sub(room.last_state_ts) < MIN_STATE_UPDATE_INTERVAL_MS;
     let small_backward_jitter = (-2.0..-POSITION_JITTER_THRESHOLD).contains(&pos_diff);
     let small_forward_jitter = (0.0..POSITION_JITTER_THRESHOLD).contains(&pos_diff);
 
@@ -201,7 +205,8 @@ pub(in crate::ws) async fn handle_playback(
 
     let mut pending_schedule: Option<(String, u64)> = None;
     let mut immediate_schedule: Option<(String, u64)> = None;
-    let broadcast_data: Option<(Vec<mpsc::Sender<_>>, String)> = 'broadcast: {
+    let mut title_changed = false;
+    let broadcast_data: Option<(Vec<ClientSender>, String)> = 'broadcast: {
         let mut locked_rooms = rooms.write().await;
         let locked_clients = clients.read().await;
 
@@ -241,6 +246,7 @@ pub(in crate::ws) async fn handle_playback(
             .map(|id| room.media_id.as_deref() != Some(id))
             .unwrap_or(false);
         if media_changed {
+            title_changed = true;
             // Record the new item before the ready gate below. Previously a
             // first Play event could be held while the room still had no
             // media id, leaving guests in an indefinitely loading player.
@@ -352,12 +358,14 @@ pub(in crate::ws) async fn handle_playback(
     };
 
     if let Some((senders, json)) = broadcast_data {
-        let warp_msg = warp::ws::Message::text(json);
+        let message = OutboundMessage::text(json);
         for sender in senders {
-            if let Err(e) = sender.try_send(Ok(warp_msg.clone())) {
-                log::warn!("Failed to send player event (buffer full or closed): {}", e);
-            }
+            deliver(&sender, message.clone(), "player event");
         }
+    }
+    if title_changed {
+        // The lobby shows what each room is watching.
+        broadcast_room_list(clients, rooms).await;
     }
     if let Some((room_id, created_at)) = immediate_schedule {
         release_pending_play(&room_id, created_at, clients, rooms).await;
@@ -700,6 +708,13 @@ mod tests {
         )
         .await;
 
+        // The host hears nothing back about playback, only the lobby's new title.
+        let lobby = test_helpers::recv_msg(&mut host_rx).unwrap();
+        assert_eq!(lobby.msg_type, "room_list");
+        assert_eq!(
+            lobby.payload.unwrap()[0]["media_id"],
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        );
         assert!(test_helpers::recv_msg(&mut host_rx).is_none());
         let update = test_helpers::recv_msg(&mut guest_rx).expect("guest media update");
         assert_eq!(update.msg_type, "state_update");

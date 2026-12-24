@@ -1,4 +1,4 @@
-use crate::messaging::{broadcast_room_list, broadcast_to_room};
+use crate::messaging::{broadcast_room_list, broadcast_to_room, build_participants};
 use crate::types::{Client, Clients, Room, Rooms, WsMessage};
 use crate::utils::now_ms;
 use log::info;
@@ -10,6 +10,8 @@ fn detach_client_from_room(
     rooms: &mut HashMap<String, Room>,
 ) -> Option<String> {
     let client = clients.get_mut(client_id)?;
+    client.status = None;
+    let left_name = client.user_name.clone();
     let room_id = client.room_id.take()?;
     let room = rooms.get_mut(&room_id)?;
 
@@ -33,7 +35,7 @@ fn detach_client_from_room(
     }
 
     if was_host {
-        promote_new_host(&room_id, room, clients);
+        promote_new_host(&room_id, room, clients, &left_name);
         return None;
     }
 
@@ -42,9 +44,11 @@ fn detach_client_from_room(
         room: Some(room_id),
         client: Some(client_id.to_string()),
         payload: Some(serde_json::json!({
+            "name": left_name,
             "participant_count": room.clients.len(),
             "host_id": room.host_id,
             "peer_ids": room.clients,
+            "participants": build_participants(room, clients),
         })),
         ts: now_ms(),
         server_ts: Some(now_ms()),
@@ -57,7 +61,12 @@ fn detach_client_from_room(
 /// and broadcasts `host_changed` instead of closing the room. `room.clients`
 /// is insertion-ordered, so the new host is simply the first entry left
 /// after the departing host was removed.
-fn promote_new_host(room_id: &str, room: &mut Room, clients: &HashMap<String, Client>) {
+fn promote_new_host(
+    room_id: &str,
+    room: &mut Room,
+    clients: &HashMap<String, Client>,
+    left_name: &str,
+) {
     let new_host_id = room.clients[0].clone();
     room.host_id = new_host_id.clone();
     let new_host_name = clients
@@ -72,8 +81,10 @@ fn promote_new_host(room_id: &str, room: &mut Room, clients: &HashMap<String, Cl
         payload: Some(serde_json::json!({
             "host_id": new_host_id,
             "host_name": new_host_name,
+            "left_name": left_name,
             "participant_count": room.clients.len(),
             "peer_ids": room.clients,
+            "participants": build_participants(room, clients),
         })),
         ts: now_ms(),
         server_ts: Some(now_ms()),
@@ -89,15 +100,26 @@ pub fn handle_leave(
     detach_client_from_room(client_id, clients, rooms);
 }
 
-pub async fn handle_disconnect(client_id: &str, clients: &Clients, rooms: &Rooms) {
-    info!("Disconnecting client {}", client_id);
+/// Removes a client for good, unless `still_gone` no longer holds once the
+/// locks are taken: they may have come back since the caller looked.
+pub async fn disconnect_if(
+    client_id: &str,
+    clients: &Clients,
+    rooms: &Rooms,
+    still_gone: impl FnOnce(&Client) -> bool,
+) -> bool {
     {
         let mut locked_rooms = rooms.write().await;
         let mut locked_clients = clients.write().await;
+        if !locked_clients.get(client_id).is_some_and(still_gone) {
+            return false;
+        }
+        info!("Disconnecting client {}", client_id);
         handle_leave(client_id, &mut locked_clients, &mut locked_rooms);
         locked_clients.remove(client_id);
     }
     broadcast_room_list(clients, rooms).await;
+    true
 }
 
 #[cfg(test)]

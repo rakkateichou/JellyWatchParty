@@ -1,13 +1,71 @@
-use crate::types::{Client, Clients, Room, Rooms, WsMessage};
+use crate::types::{Client, ClientSender, Clients, OutboundMessage, Room, Rooms, WsMessage};
 use crate::utils::now_ms;
 use std::collections::HashMap;
+
+/// Queues a frame for one client. A closed channel is a client inside its
+/// reconnect grace period, which is routine; only a full buffer is worth a warning.
+pub fn deliver(sender: &ClientSender, message: OutboundMessage, what: &str) {
+    use tokio::sync::mpsc::error::TrySendError;
+    match sender.try_send(message) {
+        Ok(()) => {}
+        Err(TrySendError::Closed(_)) => log::debug!("Skipped {}: client is reconnecting", what),
+        Err(TrySendError::Full(_)) => log::warn!("Dropped {}: client buffer is full", what),
+    }
+}
+
+/// Everyone in the room, in join order.
+pub fn build_participants(room: &Room, clients: &HashMap<String, Client>) -> serde_json::Value {
+    room.clients
+        .iter()
+        .map(|id| {
+            let client = clients.get(id);
+            serde_json::json!({
+                "id": id,
+                "name": client.map(|c| c.user_name.as_str()).unwrap_or(""),
+                "is_host": *id == room.host_id,
+                "status": client.and_then(|c| c.status.as_deref()),
+            })
+        })
+        .collect()
+}
+
+/// Tells the whole room who is in it. `joined` names a participant who just
+/// arrived; reconnects, renames and status changes pass `None`.
+pub fn broadcast_participants(
+    room: &Room,
+    clients: &HashMap<String, Client>,
+    joined: Option<&str>,
+    exclude: Option<&str>,
+) {
+    let mut payload = serde_json::json!({
+        "participant_count": room.clients.len(),
+        "host_id": room.host_id,
+        "peer_ids": room.clients,
+        "participants": build_participants(room, clients),
+    });
+    if let Some(id) = joined {
+        payload["joined"] = serde_json::json!({
+            "id": id,
+            "name": clients.get(id).map(|c| c.user_name.as_str()).unwrap_or(""),
+        });
+    }
+    let msg = WsMessage {
+        msg_type: "participants_update".to_string(),
+        room: Some(room.room_id.clone()),
+        client: None,
+        payload: Some(payload),
+        ts: now_ms(),
+        server_ts: Some(now_ms()),
+    };
+    broadcast_to_room(room, clients, &msg, exclude);
+}
 
 /// Builds the payload shared by every place a client needs to be told (or
 /// reminded) of a room's full state: initial create, join, and reattach
 /// after a dropped-connection reconnect.
 pub fn build_room_state_payload(
     room: &Room,
-    participant_count: usize,
+    clients: &HashMap<String, Client>,
     is_owner: bool,
 ) -> serde_json::Value {
     let chat_history: Vec<serde_json::Value> = room
@@ -20,7 +78,8 @@ pub fn build_room_state_payload(
         "host_id": room.host_id,
         "peer_ids": room.clients,
         "state": room.state,
-        "participant_count": participant_count,
+        "participant_count": room.clients.len(),
+        "participants": build_participants(room, clients),
         "is_owner": is_owner,
         "media_id": room.media_id,
         "state_server_ts": room.last_state_ts,
@@ -77,29 +136,16 @@ pub async fn broadcast_room_list(clients: &Clients, rooms: &Rooms) {
         }
     };
     let locked_clients = clients.read().await;
-    let warp_msg = warp::ws::Message::text(json);
-    for client in locked_clients.values() {
-        if !client.authenticated {
-            continue;
-        }
-        if let Err(e) = client.sender.try_send(Ok(warp_msg.clone())) {
-            log::warn!("Failed to send room list (buffer full or closed): {}", e);
-        }
+    let message = OutboundMessage::text(json);
+    for client in locked_clients.values().filter(|c| c.authenticated) {
+        deliver(&client.sender, message.clone(), "room list");
     }
 }
 
 pub fn send_to_client(client_id: &str, clients: &HashMap<String, Client>, msg: &WsMessage) {
     if let Some(client) = clients.get(client_id) {
         match serde_json::to_string(msg) {
-            Ok(json) => {
-                if let Err(e) = client.sender.try_send(Ok(warp::ws::Message::text(json))) {
-                    log::warn!(
-                        "Failed to send to client {} (buffer full or closed): {}",
-                        client_id,
-                        e
-                    );
-                }
-            }
+            Ok(json) => deliver(&client.sender, OutboundMessage::text(json), &msg.msg_type),
             Err(e) => {
                 log::error!(
                     "Failed to serialize message for client {}: {}",
@@ -128,19 +174,13 @@ pub fn broadcast_to_room(
             return;
         }
     };
-    let warp_msg = warp::ws::Message::text(json);
+    let message = OutboundMessage::text(json);
     for client_id in &room.clients {
         if Some(client_id.as_str()) == exclude {
             continue;
         }
         if let Some(client) = clients.get(client_id) {
-            if let Err(e) = client.sender.try_send(Ok(warp_msg.clone())) {
-                log::warn!(
-                    "Failed to broadcast to client {} (buffer full or closed): {}",
-                    client_id,
-                    e
-                );
-            }
+            deliver(&client.sender, message.clone(), &msg.msg_type);
         }
     }
 }
@@ -184,8 +224,9 @@ mod tests {
             }),
         });
 
-        let payload = build_room_state_payload(&room, 2, true);
-        assert_eq!(payload.get("participant_count").unwrap(), 2);
+        let payload = build_room_state_payload(&room, &HashMap::new(), true);
+        assert_eq!(payload.get("participant_count").unwrap(), 1);
+        assert_eq!(payload["participants"][0]["is_host"], true);
         assert_eq!(payload.get("is_owner").unwrap(), true);
         assert_eq!(payload.get("state_server_ts").unwrap(), room.last_state_ts);
         assert_eq!(

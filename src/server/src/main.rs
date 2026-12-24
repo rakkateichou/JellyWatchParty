@@ -17,7 +17,6 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use warp::Filter;
 
 #[tokio::main]
 async fn main() {
@@ -39,12 +38,10 @@ async fn main() {
     let clients: Clients = Arc::new(RwLock::new(HashMap::new()));
     let rooms: Rooms = Arc::new(RwLock::new(HashMap::new()));
 
-    tasks::spawn_zombie_cleanup(clients.clone(), rooms.clone());
+    tasks::spawn_silent_client_cleanup(clients.clone(), rooms.clone());
     tasks::spawn_dormant_room_cleanup(rooms.clone());
 
-    let routes =
-        routes::build_ws_route(clients, rooms, jwt_config.clone(), allowed_origins.clone())
-            .or(routes::build_health_route(jwt_config, allowed_origins));
+    let app = routes::build_router(clients, rooms, jwt_config, allowed_origins);
 
     let host = std::env::var("HOST").unwrap_or_else(|_| "0.0.0.0".into());
     let port: u16 = std::env::var("PORT")
@@ -56,12 +53,18 @@ async fn main() {
         .expect("Invalid HOST:PORT combination");
 
     let shutdown_rx = tasks::setup_shutdown_signal();
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .unwrap_or_else(|e| panic!("Failed to bind {}: {}", addr, e));
 
     info!("JellyWatchParty server listening on {}", addr);
-    let (_, server) = warp::serve(routes).bind_with_graceful_shutdown(addr, async {
-        shutdown_rx.await.ok();
-    });
-
-    server.await;
+    if let Err(e) = axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            shutdown_rx.await.ok();
+        })
+        .await
+    {
+        log::error!("Server error: {}", e);
+    }
     info!("Server shutdown complete");
 }

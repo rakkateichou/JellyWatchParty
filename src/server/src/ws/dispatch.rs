@@ -1,8 +1,9 @@
 use super::constants::MAX_MESSAGE_SIZE;
 use super::handlers::{
-    handle_auth, handle_chat_message, handle_client_log, handle_create_room, handle_cursor_update,
-    handle_delete_room, handle_invite_update, handle_join_room, handle_leave_room, handle_ping,
-    handle_playback, handle_ready, handle_rtc_signal, handle_unknown,
+    handle_auth, handle_chat_message, handle_client_log, handle_client_status, handle_create_room,
+    handle_cursor_update, handle_delete_room, handle_invite_update, handle_join_room,
+    handle_leave_room, handle_ping, handle_playback, handle_ready, handle_rtc_signal,
+    handle_set_name, handle_unknown,
 };
 use crate::auth::JwtConfig;
 use crate::messaging::{send_room_list, send_to_client};
@@ -18,7 +19,7 @@ pub(super) async fn check_rate_limit(client_id: &str, clients: &Clients) -> bool
     if let Some(client) = locked_clients.get_mut(client_id) {
         let now = now_ms();
         client.last_seen = now;
-        if now - client.last_reset > RATE_LIMIT_WINDOW_MS {
+        if now.saturating_sub(client.last_reset) > RATE_LIMIT_WINDOW_MS {
             client.message_count = 0;
             client.last_reset = now;
         }
@@ -56,7 +57,7 @@ pub(super) async fn is_authenticated(client_id: &str, clients: &Clients) -> bool
 
 pub(super) async fn client_msg(
     client_id: &str,
-    msg: warp::ws::Message,
+    msg_str: &str,
     clients: &Clients,
     rooms: &Rooms,
     jwt_config: &Arc<JwtConfig>,
@@ -67,17 +68,15 @@ pub(super) async fn client_msg(
         return;
     }
 
-    if msg.as_bytes().len() > MAX_MESSAGE_SIZE {
+    if msg_str.len() > MAX_MESSAGE_SIZE {
         warn!(
             "Message too large from client {}: {} bytes",
             client_id,
-            msg.as_bytes().len()
+            msg_str.len()
         );
         send_error(client_id, clients, "Message too large").await;
         return;
     }
-
-    let msg_str = if let Ok(s) = msg.to_str() { s } else { return };
 
     let parsed: IncomingMessage = match serde_json::from_str(msg_str) {
         Ok(v) => v,
@@ -130,6 +129,10 @@ pub(super) async fn client_msg(
         ClientMessageType::RtcSignal => handle_rtc_signal(client_id, &parsed, clients, rooms).await,
         ClientMessageType::InviteUpdate => {
             handle_invite_update(client_id, &parsed, clients, rooms).await
+        }
+        ClientMessageType::SetName => handle_set_name(client_id, &parsed, clients, rooms).await,
+        ClientMessageType::ClientStatus => {
+            handle_client_status(client_id, &parsed, clients, rooms).await
         }
         ClientMessageType::Unknown => handle_unknown(client_id, clients).await,
     }

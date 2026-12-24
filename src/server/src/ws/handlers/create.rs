@@ -106,7 +106,7 @@ fn insert_and_notify(
             msg_type: "room_state".to_string(),
             room: Some(room_id),
             client: Some(client_id.to_string()),
-            payload: Some(build_room_state_payload(&room, 1, true)),
+            payload: Some(build_room_state_payload(&room, locked_clients, true)),
             ts: now_ms(),
             server_ts: Some(now_ms()),
         },
@@ -141,8 +141,6 @@ pub(in crate::ws) async fn handle_create_room(
         .await;
         return;
     }
-
-    info!("create_room payload: {:?}", parsed.payload);
 
     let payload_ref = parsed.payload.as_ref();
     let (host_name, payload_name, owner_user_id) = {

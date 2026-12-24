@@ -17,9 +17,13 @@ async fn handle_jwt_auth(
         Ok(claims) => {
             let mut locked = clients.write().await;
             if let Some(client) = locked.get_mut(client_id) {
+                // The hourly token refresh re-authenticates the same person;
+                // don't put the account name back over their nickname.
+                if !client.authenticated || client.user_id != claims.sub {
+                    client.user_name = claims.name.clone();
+                }
                 client.authenticated = true;
                 client.user_id = claims.sub;
-                client.user_name = claims.name.clone();
                 info!("Client {} authenticated as {}", client_id, claims.name);
             }
             drop(locked);
@@ -102,5 +106,42 @@ pub(in crate::ws) async fn handle_auth(
             "Authentication required: no token provided",
         )
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn refreshing_the_token_keeps_the_nickname() {
+        let config = Arc::new(JwtConfig {
+            secret: "test-secret-for-token-refresh-tests".into(),
+            audience: "test".into(),
+            issuer: "test".into(),
+            enabled: true,
+        });
+        let token = jsonwebtoken::encode(
+            &jsonwebtoken::Header::default(),
+            &crate::auth::Claims {
+                sub: "u1".into(),
+                name: "account-name".into(),
+                aud: "test".into(),
+                iss: "test".into(),
+                exp: (now_ms() / 1000 + 300) as usize,
+                iat: (now_ms() / 1000) as usize,
+            },
+            &jsonwebtoken::EncodingKey::from_secret(config.secret.as_bytes()),
+        )
+        .unwrap();
+        let clients = crate::test_helpers::create_clients();
+        let (client, _rx) = crate::test_helpers::create_client_with_rx("", "", false);
+        clients.write().await.insert("c1".into(), client);
+
+        assert!(handle_jwt_auth("c1", &token, &clients, &config).await);
+        assert_eq!(clients.read().await["c1"].user_name, "account-name");
+        clients.write().await.get_mut("c1").unwrap().user_name = "Alex".into();
+        assert!(handle_jwt_auth("c1", &token, &clients, &config).await);
+        assert_eq!(clients.read().await["c1"].user_name, "Alex");
     }
 }

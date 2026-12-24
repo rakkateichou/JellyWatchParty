@@ -6,6 +6,7 @@ mod delete;
 mod invite;
 mod join;
 mod misc;
+mod participant;
 mod playback;
 mod rtc;
 
@@ -19,5 +20,6 @@ pub(in crate::ws) use join::handle_join_room;
 pub(in crate::ws) use misc::{
     handle_client_log, handle_leave_room, handle_ping, handle_ready, handle_unknown,
 };
+pub(in crate::ws) use participant::{handle_client_status, handle_set_name};
 pub(in crate::ws) use playback::handle_playback;
 pub(in crate::ws) use rtc::handle_rtc_signal;

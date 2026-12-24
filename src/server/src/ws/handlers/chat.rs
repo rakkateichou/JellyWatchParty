@@ -1,9 +1,12 @@
 use super::super::constants::{MAX_CHAT_HISTORY, MAX_CHAT_MESSAGE_LENGTH};
 use super::super::dispatch::send_error;
 use super::super::validation::sanitize_name;
-use crate::types::{ChatHistoryEntry, ChatReply, Clients, IncomingMessage, Rooms, WsMessage};
+use crate::messaging::deliver;
+use crate::types::{
+    ChatHistoryEntry, ChatReply, ClientSender, Clients, IncomingMessage, OutboundMessage, Rooms,
+    WsMessage,
+};
 use crate::utils::now_ms;
-use tokio::sync::mpsc;
 
 fn validate_chat(text: &str) -> Result<(), &'static str> {
     if text.is_empty() {
@@ -15,10 +18,7 @@ fn validate_chat(text: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-type BroadcastData = (
-    Vec<mpsc::Sender<Result<warp::ws::Message, warp::Error>>>,
-    String,
-);
+type BroadcastData = (Vec<ClientSender>, String);
 
 fn collect_chat_senders(
     room_id: &str,
@@ -160,11 +160,9 @@ pub(in crate::ws) async fn handle_chat_message(
     };
 
     if let Some((senders, json)) = broadcast_data {
-        let warp_msg = warp::ws::Message::text(json);
+        let message = OutboundMessage::text(json);
         for sender in senders {
-            if let Err(e) = sender.try_send(Ok(warp_msg.clone())) {
-                log::warn!("Failed to send chat_message (buffer full or closed): {}", e);
-            }
+            deliver(&sender, message.clone(), "chat_message");
         }
     }
 }
@@ -245,7 +243,7 @@ mod tests {
         }
         let room = rooms.get("r1").unwrap();
         assert!(!room.chat_history.iter().any(|entry| entry.message_id == id));
-        let replay = crate::messaging::build_room_state_payload(room, 1, true);
+        let replay = crate::messaging::build_room_state_payload(room, &Default::default(), true);
         assert_eq!(replay["chat_history"][0]["reply_to"], reply["reply_to"]);
         let expired = post(
             &mut rooms,
