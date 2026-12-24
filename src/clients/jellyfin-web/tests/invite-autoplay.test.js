@@ -164,7 +164,7 @@ describe('invite episode autoplay', () => {
     assert.match(globalThis.window.location.hash, new RegExp(`^#/details\\?id=${nextItemId}&jwpRoom=`));
 
     currentItemId = nextItemId;
-    await new Promise(resolve => setTimeout(resolve, 1100));
+    for (let i = 0; i < 100 && !nativePlayCalls; i++) await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(nativePlayCalls, 1);
   });
 });

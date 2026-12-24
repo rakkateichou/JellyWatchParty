@@ -41,73 +41,99 @@
     return true;
   };
 
+  const displayName = () => state.chatNickname
+    || state.userName
+    || window.ApiClient?._currentUser?.Name
+    || 'Anonymous';
+
   const createRoom = async () => {
-    // Resolve the item id before reading the position: on Jellyfin 12.1+ the
-    // id may have to come from the server (no global playbackManager).
-    let mediaId = null;
-    try {
-      mediaId = utils.resolveCurrentItemId
-        ? await utils.resolveCurrentItemId()
-        : utils.getCurrentItemId();
-    } catch (e) {
-      mediaId = utils.getCurrentItemId();
+    if (state.creatingRoom) return false;
+    if (!state.ws || state.ws.readyState !== 1) {
+      JWP.ui?.showToast?.('Can’t reach the watch party server. Trying again…');
+      actions.wake?.();
+      return false;
     }
-    const v = utils.getVideo();
-    const userName = state.chatNickname
-      || state.userName
-      || window.ApiClient?._currentUser?.Name
-      || 'Anonymous';
-    const payload = {
-      start_pos: v ? v.currentTime : 0,
-      media_id: mediaId,
-      user_name: userName
-    };
-    JWP.playback?.addTrackSnapshot?.(payload);
-    send('create_room', payload);
+    state.creatingRoom = true;
+    JWP.ui?.updateRoomListUI?.();
+    try {
+      // Only a running player can have a title the page itself doesn't know:
+      // on Jellyfin 12.1+ the id may have to come from the server. Anywhere
+      // else that lookup just delays the room by seconds.
+      let mediaId = null;
+      try {
+        mediaId = utils.resolveCurrentItemId && /^#\/(?:video|playback)(?:[/?]|$)/i.test(window.location.hash || '')
+          ? await utils.resolveCurrentItemId()
+          : utils.getCurrentItemId();
+      } catch (e) {
+        mediaId = utils.getCurrentItemId();
+      }
+      // Resolve the item id before reading the position: it can take a moment.
+      const v = utils.getVideo();
+      const payload = {
+        start_pos: v ? v.currentTime : 0,
+        media_id: mediaId,
+        user_name: displayName()
+      };
+      JWP.playback?.addTrackSnapshot?.(payload);
+      return send('create_room', payload);
+    } finally {
+      state.creatingRoom = false;
+      JWP.ui?.updateRoomListUI?.();
+    }
   };
 
   const joinRoom = (id) => {
-    JWP.playback?.resetInitialTrackSync?.();
+    // Rejoining after a dropped connection must not undo the audio and
+    // subtitle choices somebody has made since they first came in.
+    if (!state.inRoom || state.roomId !== id) JWP.playback?.resetInitialTrackSync?.();
     state.roomId = id;
     // Invite links already launch playback before joining. A normal lobby/card
     // join waits for room_state so we can distinguish the host from a follower
     // and only move followers into the dedicated player layout.
     state.roomJoinPending = !state.inviteJoinActive && !state.pendingJoinRoomId;
-    const userName = state.chatNickname
-      || state.userName
-      || window.ApiClient?._currentUser?.Name
-      || 'Anonymous';
-    const sent = send('join_room', { user_name: userName }, id);
-    if (!sent) state.roomJoinPending = false;
+    const sent = send('join_room', { user_name: displayName() }, id);
+    if (!sent) {
+      state.roomJoinPending = false;
+      if (!state.inRoom && !state.pendingJoinRoomId) state.roomId = '';
+    }
     return sent;
   };
 
-  const leaveRoom = () => {
-    JWP.guestLockdown?.endGuestSession?.('You left this room. Open an invitation to join again.');
-    if (JWP.cursor && JWP.cursor.reset) JWP.cursor.reset();
+  // Everything this page knows about the room it is in, gone. Shared by
+  // leaving, the room being closed, and finding out it no longer exists.
+  const forgetRoom = () => {
     if (JWP.ui && JWP.ui.resetPreparedInvite) JWP.ui.resetPreparedInvite();
-    send('leave_room');
     state.inRoom = false;
+    state.reconnecting = false;
     state.roomId = '';
     state.roomHostId = '';
+    state.isHost = false;
     state.isRoomOwner = false;
     state.roomMediaId = '';
+    state.roomTracks = null;
     state.waitingForTitle = false;
     state.pendingJoinRoomId = '';
     state.inviteJoinActive = false;
-    JWP.ui?.updateWaitingRoom?.();
     state.roomJoinPending = false;
     state.roomJoinActive = false;
+    JWP.ui?.updateWaitingRoom?.();
     JWP.playback?.releaseJoinPlayback?.();
     JWP.app?.setJoinLaunchScreen?.(false);
+    JWP.ui?.dismissPlayPrompt?.();
     state.chatSettingsOpen = false;
     state.panelCollapsed = false;
+    state.participants = null;
+    state.participantCount = 0;
+    state.lastParticipantCount = 0;
+    state.reportedStatus = '';
     state.mediaChangeToken += 1;
     state.readyRoomId = '';
     state.isInitialSync = false;
     state.initialSyncUntil = 0;
     state.initialSyncTargetPos = 0;
     state.syncCooldownUntil = 0;
+    state.hardSeekUntil = 0;
+    state.hardSeekStreak = 0;
     state.syncStatus = 'synced';
     state.pendingPlayUntil = 0;
     state.coordinatedPlayPending = false;
@@ -119,8 +145,15 @@
       clearTimeout(state.pendingActionTimer);
       state.pendingActionTimer = null;
     }
-    if (JWP.chat) JWP.chat.clear();
-    if (JWP.p2p?.reset) JWP.p2p.reset();
+    JWP.chat?.clear?.();
+    JWP.cursor?.reset?.();
+    JWP.p2p?.reset?.();
+  };
+
+  const leaveRoom = () => {
+    JWP.guestLockdown?.endGuestSession?.('You left this room. Open an invitation to join again.');
+    send('leave_room');
+    forgetRoom();
     const panel = document.getElementById(JWP.constants.PANEL_ID);
     if (panel) panel.classList.add('hide');
     JWP.ui?.render?.(true);
@@ -132,9 +165,8 @@
       JWP.ui?.showToast?.('Only the room owner can delete this room');
       return false;
     }
-    send('delete_room');
-    return true;
+    return send('delete_room');
   };
 
-  Object.assign(actions, { send, createRoom, joinRoom, leaveRoom, deleteRoom });
+  Object.assign(actions, { send, createRoom, joinRoom, leaveRoom, forgetRoom, deleteRoom });
 })();

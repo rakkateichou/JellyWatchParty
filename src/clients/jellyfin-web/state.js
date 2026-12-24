@@ -97,6 +97,10 @@
     SYNC_LOOP_MS: 250,            // Re-evaluate drift promptly between host snapshots
     RECONNECT_BASE_MS: 1000,      // Base reconnect delay (1s)
     RECONNECT_MAX_MS: 30000,      // Max reconnect delay (30s)
+    RECONNECT_ROOM_MAX_MS: 8000,  // ...but someone in a room is waiting for it
+    CONNECT_TIMEOUT_MS: 10000,    // Give up on a socket that never opens
+    PONG_TIMEOUT_MS: 10000,       // An open socket that doesn't answer a ping is dead
+    HARD_SEEK_COOLDOWN_MS: 3000,  // Let playback settle after a seek before judging it again
     INITIAL_SYNC_COOLDOWN_MS: 8000, // Cooldown after join to let playback rate catch up (not HARD_SEEK)
     INITIAL_SYNC_MAX_MS: 30000,   // Max time for initial sync before allowing HARD_SEEK
     INITIAL_SYNC_DRIFT_THRESHOLD: 0.25, // Drift threshold to exit initial sync early
@@ -110,6 +114,9 @@
     ws: null,
     roomId: '',
     clientId: '',
+    resumeSecret: '',            // From client_hello; proves a reconnect comes from this very page
+    connectedUserId: '',         // Jellyfin account the current connection was made for
+    lastMessageAt: 0,            // Last sign of life from the session server
     name: '',
     isHost: false,
     followHost: true,
@@ -170,6 +177,9 @@
     invitePromise: null,
     mediaChangeToken: 0,
     participantCount: 0,
+    participants: null,          // [{ id, name, is_host, status }], or null if the server doesn't list them
+    reportedStatus: '',          // Own playback status as last sent to the room
+    creatingRoom: false,
     lastSyncServerTs: 0,
     lastSyncPosition: 0,
     lastSyncPlayState: '',
@@ -182,6 +192,10 @@
     isInitialSync: false,  // True during initial catch-up after joining (disables HARD_SEEK)
     initialSyncUntil: 0,   // Timestamp when initial sync phase ends (max duration)
     initialSyncTargetPos: 0, // Target position when joining - used to detect/fix Jellyfin resume jumps
+    hardSeekUntil: 0,      // No further hard seek before this time
+    hardSeekStreak: 0,     // Consecutive hard seeks; each one waits longer than the last
+    roomTracks: null,      // The host's audio/subtitle choice, as last announced to the room
+    serverTracks: null,    // This browser's own choice, as the Jellyfin server sees it
     initialTrackSyncKey: '', // Host tracks are inherited once on room entry, then remain user-controlled
     syncStatus: 'unknown',  // 'unknown' | 'synced' | 'syncing' | 'pending_play' - for UX indicator (UX-P3)
     currentDrift: 0,       // Current playback drift in seconds (positive = behind host)

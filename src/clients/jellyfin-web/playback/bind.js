@@ -15,6 +15,33 @@
     }
   };
 
+  // Playback was held for a shared start that isn't coming (no connection).
+  const releaseHeldHost = (video = utils.getVideo()) => {
+    state.coordinatedPlayPending = false;
+    state.coordinatedPlayRequestId = '';
+    state.syncStatus = 'synced';
+    JWP.ui?.updateSyncIndicator?.();
+    if (!video) return;
+    state.coordinatedPlayStarting = true;
+    video.play().catch(() => {
+      state.coordinatedPlayStarting = false;
+    });
+  };
+
+  // The host's next update undoes a guest's pause half a second later, which
+  // looks like a broken button unless somebody says why.
+  const GUEST_HINT_INTERVAL_MS = 10000;
+  let guestHintAt = 0;
+  const explainGuestPause = (video) => {
+    if (!state.inRoom || state.isHost || state.roomJoinActive || state.isSyncing) return;
+    if (state.lastSyncPlayState !== 'playing' || state.pendingPlayUntil) return;
+    if (video.ended || video.seeking || document.visibilityState === 'hidden') return;
+    const now = utils.nowMs();
+    if (now - guestHintAt < GUEST_HINT_INTERVAL_MS) return;
+    guestHintAt = now;
+    JWP.ui?.showToast?.('The host controls playback');
+  };
+
   const cancelCoordinatedPlay = (video = utils.getVideo()) => {
     if (!state.inRoom || !state.isHost || !state.coordinatedPlayPending || !video) return false;
     state.coordinatedPlayPending = false;
@@ -122,14 +149,7 @@
     if (action === 'play' && eventSent === false) {
       // Do not strand the host on a paused frame if the room connection drops
       // at the exact moment they resume.
-      state.coordinatedPlayPending = false;
-      state.coordinatedPlayRequestId = '';
-      state.syncStatus = 'synced';
-      JWP.ui?.updateSyncIndicator?.();
-      state.coordinatedPlayStarting = true;
-      video.play().catch(() => {
-        state.coordinatedPlayStarting = false;
-      });
+      releaseHeldHost(video);
       return;
     }
     // A coordinated Play is already stored and rebroadcast by the server.
@@ -184,7 +204,10 @@
         }
       },
       play: () => onHostEvent('play', video),
-      pause: () => onHostEvent('pause', video),
+      pause: () => {
+        onHostEvent('pause', video);
+        explainGuestPause(video);
+      },
       seeked: () => {
         utils.log('VIDEO', { event: 'seeked', pos: video.currentTime });
         onHostEvent('seek', video);
@@ -273,5 +296,5 @@
     state.currentVideoElement = null;
   };
 
-  Object.assign(playback, { bindVideo, cleanupVideoListeners, onHostEvent, cancelCoordinatedPlay });
+  Object.assign(playback, { bindVideo, cleanupVideoListeners, onHostEvent, cancelCoordinatedPlay, releaseHeldHost });
 })();

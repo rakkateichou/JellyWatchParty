@@ -20,6 +20,9 @@
       link: '<path d="M10 14l4-4M8 10l-3 3a4.25 4.25 0 0 0 6 6l3-3M10 8l3-3a4.25 4.25 0 0 1 6 6l-3 3"/>',
       settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/>',
       chevron: '<path d="m9 5 7 7-7 7"/>',
+      close: '<path d="M6 6l12 12M18 6 6 18"/>',
+      down: '<path d="M12 5v14m-6-6 6 6 6-6"/>',
+      crown: '<path d="M4 18h16l1-10-5 4-4-7-4 7-5-4z"/>',
       smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14s1 3 4 3 4-3 4-3M8 8v2m8-2v2"/>'
     };
     return `<svg class="jwp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
@@ -57,6 +60,8 @@
     if (!nickname) return false;
     state.chatNickname = nickname;
     storePreference(JWP.constants.CHAT_NICKNAME_STORAGE_KEY, nickname);
+    // Servers that don't list participants don't know this message either.
+    if (state.inRoom && state.participants) JWP.actions?.send?.('set_name', { user_name: nickname });
     return true;
   };
 
@@ -97,6 +102,7 @@
   const renderChatArea = () => `
     <div id="jwp-chat-section">
       <div id="jwp-chat-messages"></div>
+      <button type="button" id="jwp-chat-newer" hidden>New messages ${icon('down')}</button>
       <div id="jwp-chat-reply-preview" hidden>
         <div class="jwp-chat-reply-summary" role="status"><strong id="jwp-chat-reply-label"></strong><span id="jwp-chat-reply-text"></span></div>
         <button type="button" id="jwp-chat-reply-cancel" aria-label="Cancel reply" title="Cancel reply">×</button>
@@ -338,10 +344,8 @@
     try {
       const rawUrl = await prepareInviteLink();
       const invite = new URL(rawUrl, window.location.origin).toString();
-      const copied = await copyText(invite);
-      ui.showToast(copied
-        ? 'Link copied'
-        : `Invite ready: ${invite}`);
+      if (await copyText(invite)) ui.showToast('Link copied');
+      else ui.showLink(invite);
     } catch (err) {
       console.error('[JellyWatchParty] Could not create guest invite:', err);
       ui.showToast(state.isHost && !state.guestMode
@@ -416,6 +420,86 @@
     else (panel.querySelector('#jwp-chat-input') || panel.querySelector('#jwp-btn-settings'))?.focus();
   };
 
+  // The lobby is a menu: it closes like one. A room's chat stays put, since
+  // clicking the film next to it is how people pause.
+  const lobbyIsOpen = (panel) => !!panel && !panel.classList.contains('hide') && panel.dataset.view === 'lobby';
+
+  const onLobbyPointerDown = (event) => {
+    const panel = document.getElementById(PANEL_ID);
+    if (!lobbyIsOpen(panel) || panel.contains(event.target)) return;
+    if (event.target.closest?.(`#${GLOBAL_BTN_ID}, .jwp-modal-overlay, #jwp-system-toasts`)) return;
+    panel.classList.add('hide');
+  };
+
+  const onLobbyKeydown = (event) => {
+    const panel = document.getElementById(PANEL_ID);
+    if (event.key !== 'Escape' || !lobbyIsOpen(panel)) return;
+    event.stopPropagation();
+    panel.classList.add('hide');
+    document.getElementById(GLOBAL_BTN_ID)?.focus();
+  };
+
+  const bindLobbyDismiss = () => {
+    document.addEventListener?.('pointerdown', onLobbyPointerDown, true);
+    document.addEventListener?.('keydown', onLobbyKeydown, true);
+  };
+
+  const unbindLobbyDismiss = () => {
+    document.removeEventListener?.('pointerdown', onLobbyPointerDown, true);
+    document.removeEventListener?.('keydown', onLobbyKeydown, true);
+  };
+
+  const STATUS_DOTS = { synced: 'synced', syncing: 'syncing', buffering: 'pending', idle: 'unknown' };
+
+  // Who is here and how they are doing. The dot carries the state; its wording
+  // exists only for screen readers.
+  const updateParticipants = () => {
+    const count = document.getElementById('jwp-participants-list');
+    if (count) count.textContent = `${state.participantCount || 1} online`;
+    const people = document.getElementById('jwp-people');
+    if (!people) return;
+    const list = state.participants || [];
+    people.hidden = list.length === 0;
+    people.innerHTML = list.map((person) => {
+      const name = person.name || 'Someone';
+      const label = [name, person.is_host && 'host', person.status].filter(Boolean).join(', ');
+      return `<span class="jwp-person" role="listitem" aria-label="${utils.escapeHtml(label)}">
+        <span class="jwp-sync-dot ${STATUS_DOTS[person.status] || 'unknown'}"></span>
+        <span class="jwp-person-name" style="--jwp-user-color:${utils.userColor(name)}">${utils.escapeHtml(name)}</span>
+        ${person.is_host ? icon('crown') : ''}
+      </span>`;
+    }).join('');
+  };
+
+  // While the connection is away the people fade and the chat says why it
+  // can't send; both come back by themselves.
+  const updateConnectionState = (panel) => {
+    const offline = !!state.inRoom && (state.reconnecting || state.ws?.readyState !== 1);
+    panel.classList.toggle('jwp-offline', offline);
+    const input = panel.querySelector?.('#jwp-chat-input');
+    if (input && !input.disabled) input.placeholder = offline ? 'Reconnecting…' : 'Type a message...';
+  };
+
+  // A full re-render replaces the field somebody may be typing in. Put the
+  // text, the caret and the place they were reading back.
+  const rememberEditing = (panel) => {
+    const active = document.activeElement;
+    const messages = panel.querySelector?.('#jwp-chat-messages');
+    const reading = messages && JWP.chat?.isReadingBack?.(messages) ? messages.scrollTop : null;
+    const editing = active?.id && active.tagName === 'INPUT' && active.type !== 'range' && panel.contains?.(active)
+      ? { id: active.id, value: active.value, start: active.selectionStart, end: active.selectionEnd }
+      : null;
+    return () => {
+      const current = reading !== null && panel.querySelector('#jwp-chat-messages');
+      if (current) current.scrollTop = reading;
+      const input = editing && document.getElementById(editing.id);
+      if (!input || input.disabled) return;
+      if (editing.id !== 'jwp-chat-input') input.value = editing.value;
+      input.focus({ preventScroll: true });
+      try { input.setSelectionRange(editing.start, editing.end); } catch (err) {}
+    };
+  };
+
   const renderLobby = (panel) => {
     // The native-client host bridge is an opt-in admin feature: only surface
     // the "Host From Another Device" picker when an admin has enabled it.
@@ -426,18 +510,20 @@
             <div id="jwp-bridge-available"></div>
           </div>` : '';
     panel.innerHTML = `
-      <div class="jwp-header"><span>JellyWatchParty</span></div>
+      <div class="jwp-header"><span>Watch party</span><button type="button" class="jwp-icon-btn" id="jwp-btn-close" title="Close" aria-label="Close">${icon('close')}</button></div>
       <div class="jwp-lobby-container">
           <div class="jwp-section">
-            <div class="jwp-label">Available Rooms</div>
+            <div class="jwp-label">Rooms</div>
             <div id="jwp-room-list"></div>
           </div>
           <div class="jwp-section jwp-section-divider">
-            <button class="jwp-btn" style="width:100%" id="jwp-btn-create">Create Room</button>
+            <button class="jwp-btn" style="width:100%" id="jwp-btn-create">Create room</button>
           </div>
           ${bridgeSection}
       </div>
     `;
+    const closeBtn = panel.querySelector('#jwp-btn-close');
+    if (closeBtn) closeBtn.onclick = () => panel.classList.add('hide');
     const btn = panel.querySelector('#jwp-btn-create');
     if (btn) btn.onclick = () => {
       if (!JWP.actions || !JWP.actions.createRoom) return;
@@ -448,7 +534,6 @@
   };
 
   const renderRoom = (panel) => {
-    const participantCount = state.participantCount || 1;
     // Attaching a supported client (e.g. Android TV) as a receiver of this
     // room is an opt-in admin feature: only surface the picker when enabled.
     const bridgeSection = state.allowSupportedReceiver ? `
@@ -462,16 +547,18 @@
       : (state.chatNickname ? renderChatArea() : renderNicknameGate());
     panel.innerHTML = `
       <div class="jwp-room-toolbar">
-        <div id="jwp-participants-list" class="jwp-participants-list">${participantCount} online</div>
+        <div id="jwp-participants-list" class="jwp-participants-list">${state.participantCount || 1} online</div>
         <div class="jwp-room-actions">
           <button class="jwp-btn secondary jwp-invite-btn" id="jwp-btn-invite">${icon('link')} Copy link</button>
           <button type="button" class="jwp-icon-btn" id="jwp-btn-settings" title="Chat settings" aria-label="Chat settings" aria-expanded="${state.chatSettingsOpen}">${icon('settings')}</button>
           <button class="jwp-icon-btn" id="jwp-btn-hide" title="Hide panel" aria-label="Hide panel">${icon('chevron')}</button>
         </div>
       </div>
+      <div id="jwp-people" class="jwp-people" role="list" aria-label="People in this room" hidden></div>
       ${roomContent}
       ${bridgeSection}
     `;
+    updateParticipants();
     const hideBtn = panel.querySelector('#jwp-btn-hide');
     if (hideBtn) hideBtn.onclick = togglePanel;
     const inviteBtn = panel.querySelector('#jwp-btn-invite');
@@ -556,6 +643,12 @@
     if (!chatInput || !chatSend) return;
     chatInput.value = JWP.chat?.draftText || '';
     chatInput.addEventListener('input', () => { if (JWP.chat) JWP.chat.draftText = chatInput.value; });
+    const newer = panel.querySelector('#jwp-chat-newer');
+    if (newer) newer.onclick = () => JWP.chat?.scrollToNewest?.();
+    const messageList = panel.querySelector('#jwp-chat-messages');
+    messageList?.addEventListener?.('scroll', () => {
+      if (newer && !JWP.chat?.isReadingBack?.(messageList)) newer.hidden = true;
+    }, { passive: true });
     const replyCancel = panel.querySelector('#jwp-chat-reply-cancel');
     if (replyCancel) replyCancel.onclick = () => { JWP.chat?.cancelReply(); chatInput.focus(); };
     JWP.chat?.updateReplyPreview?.();
@@ -636,8 +729,11 @@
       ui.updateBridgeListUI();
       ui.renderHomeWatchParties();
       updateDockedPlayerLayout();
+      updateParticipants();
+      updateConnectionState(panel);
       return;
     }
+    const restoreEditing = rememberEditing(panel);
     JWP.chat?.destroyEmoteAutocomplete?.();
     panel.dataset.inRoom = String(state.inRoom);
     panel.dataset.view = view;
@@ -661,6 +757,8 @@
     ui.updateStatusIndicator();
     ui.renderHomeWatchParties();
     updateDockedPlayerLayout();
+    updateConnectionState(panel);
+    restoreEditing();
   };
 
   // Jellyfin 12's default "modern" (React/MUI) layout wraps the entire legacy
@@ -871,6 +969,9 @@
 
   Object.assign(ui, {
     render,
+    updateParticipants,
+    bindLobbyDismiss,
+    unbindLobbyDismiss,
     injectGlobalButton,
     applyNativeSyncButtonVisibility,
     updateDockedPlayerLayout,

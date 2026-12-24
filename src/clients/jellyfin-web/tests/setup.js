@@ -17,6 +17,9 @@ require('../utils/time.js');
 // Load misc.js (defines JWP.utils.escapeHtml, suppress, shouldSend)
 require('../utils/misc.js');
 
+// Load video.js (defines JWP.utils.getVideo, playVideo)
+require('../utils/video.js');
+
 // Load validation.js (defines JWP.utils.validateWsUrl)
 require('../utils/validation.js');
 

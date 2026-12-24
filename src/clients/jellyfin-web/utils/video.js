@@ -178,5 +178,17 @@
 
   const getPlaybackManager = () => window.playbackManager || window.PlaybackManager || window.app?.playbackManager;
 
-  Object.assign(utils, { getVideo, isVideoReady, isBuffering, isSeeking, getPlaybackManager });
+  // Starts playback and resolves to whether it did. Browsers refuse to start
+  // sound on a page nobody has touched yet, which is exactly where somebody
+  // who opened an invite link is: they need a button, not silence.
+  const playVideo = (video) => {
+    let started;
+    try { started = Promise.resolve(video.play()); } catch (err) { started = Promise.reject(err); }
+    return started.then(() => true, (err) => {
+      if (err?.name === 'NotAllowedError') JWP.ui?.promptPlay?.(video);
+      return false;
+    });
+  };
+
+  Object.assign(utils, { playVideo, getVideo, isVideoReady, isBuffering, isSeeking, getPlaybackManager });
 })();

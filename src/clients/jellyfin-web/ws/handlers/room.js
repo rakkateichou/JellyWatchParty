@@ -13,25 +13,36 @@
   h.handleClientHello = (msg) => {
     if (msg.payload && msg.payload.client_id) {
       state.clientId = msg.payload.client_id;
+      state.resumeSecret = msg.payload.resume_secret || '';
       try { window.sessionStorage?.setItem('jwp_tab_client_id', state.clientId); } catch (_) {}
       ui.render();
     }
   };
 
-  h.handleParticipantsUpdate = (msg) => {
-    const wasHost = state.isHost;
-    if (msg.payload?.host_id) state.roomHostId = msg.payload.host_id;
+  const applyParticipants = (payload) => {
+    if (payload.host_id) state.roomHostId = payload.host_id;
     state.isHost = state.roomHostId === state.clientId;
-    state.participantCount = msg.payload.participant_count;
-    if (JWP.p2p?.syncPeers) JWP.p2p.syncPeers(msg.payload?.peer_ids || []);
-    if (state.inRoom) {
-      const el = document.getElementById('jwp-participants-list');
-      if (el) el.textContent = `${state.participantCount} online`;
-    }
-    if (state.lastParticipantCount && state.participantCount > state.lastParticipantCount) {
-      ui.showToast('A participant joined the room');
-    }
+    if (payload.participant_count !== undefined) state.participantCount = payload.participant_count;
+    if (Array.isArray(payload.participants)) state.participants = payload.participants;
     state.lastParticipantCount = state.participantCount;
+    if (JWP.p2p?.syncPeers) JWP.p2p.syncPeers(payload.peer_ids || []);
+    if (state.inRoom) ui.updateParticipants?.();
+  };
+
+  h.handleParticipantsUpdate = (msg) => {
+    const payload = msg.payload || {};
+    const wasHost = state.isHost;
+    const previousCount = state.lastParticipantCount;
+    applyParticipants(payload);
+    // Newer servers name whoever just arrived and stay quiet about people who
+    // merely reconnected; with older ones a higher count is all there is.
+    if (payload.joined) ui.showToast(`${payload.joined.name || 'Someone'} joined`);
+    else if (!payload.participants && previousCount && state.participantCount > previousCount) {
+      ui.showToast('Someone joined');
+    }
+    // A newcomer inherits the host's audio and subtitles; make sure the room
+    // knows the current ones and not those from when the title started.
+    if (state.isHost && payload.joined) JWP.utils?.refreshServerNowPlaying?.();
     if (wasHost !== state.isHost) ui.render(true);
   };
 
@@ -44,68 +55,21 @@
   };
 
   h.handleClientLeft = (msg) => {
-    if (msg.payload?.host_id) state.roomHostId = msg.payload.host_id;
-    if (JWP.p2p?.syncPeers) JWP.p2p.syncPeers(msg.payload?.peer_ids || []);
-    if (msg.payload?.participant_count !== undefined) {
-      state.participantCount = msg.payload.participant_count;
-      if (state.inRoom) {
-        const el = document.getElementById('jwp-participants-list');
-        if (el) el.textContent = `${state.participantCount} online`;
-        ui.showToast('A participant left the room');
-      }
-      state.lastParticipantCount = state.participantCount;
-    }
+    applyParticipants(msg.payload || {});
+    if (state.inRoom) ui.showToast(`${msg.payload?.name || 'Someone'} left`);
   };
 
   h.handleRoomClosed = (msg) => {
     JWP.guestLockdown?.endGuestSession?.(msg.payload?.reason || 'This room is closed. Ask the owner for a new invitation.');
-    if (ui.resetPreparedInvite) ui.resetPreparedInvite();
-    state.inRoom = false;
-    state.roomId = '';
-    state.roomHostId = '';
-    state.isHost = false;
-    state.isRoomOwner = false;
-    state.roomMediaId = '';
-    state.waitingForTitle = false;
-    state.pendingJoinRoomId = '';
-    state.inviteJoinActive = false;
-    state.roomJoinPending = false;
-    state.roomJoinActive = false;
-    JWP.playback?.releaseJoinPlayback?.();
-    JWP.app?.setJoinLaunchScreen?.(false);
-    state.chatSettingsOpen = false;
-    state.participantCount = 0;
-    state.lastParticipantCount = 0;
-    state.mediaChangeToken += 1;
-    state.readyRoomId = '';
-    state.isInitialSync = false;
-    state.initialSyncUntil = 0;
-    state.pendingPlayUntil = 0;
-    state.coordinatedPlayPending = false;
-    state.coordinatedPlayRequestId = '';
-    state.coordinatedPlayStarting = false;
-    if (state.pendingActionTimer) {
-      clearTimeout(state.pendingActionTimer);
-      state.pendingActionTimer = null;
-    }
-    JWP.playback?.resetInitialTrackSync?.();
-    JWP.chat?.clear?.();
-    if (JWP.cursor && JWP.cursor.reset) JWP.cursor.reset();
-    if (JWP.p2p?.reset) JWP.p2p.reset();
-    const reason = msg.payload?.reason || 'The room was closed';
-    ui.showToast(reason);
+    JWP.actions.forgetRoom();
+    ui.showToast(msg.payload?.reason || 'The room was closed');
     ui.render();
   };
 
   h.handleHostChanged = (msg) => {
     if (!msg.payload) return;
     const wasHost = state.isHost;
-    state.roomHostId = msg.payload.host_id || '';
-    state.isHost = (msg.payload.host_id === state.clientId);
-    if (JWP.p2p?.syncPeers) JWP.p2p.syncPeers(msg.payload.peer_ids || []);
-    if (msg.payload.participant_count !== undefined) {
-      state.participantCount = msg.payload.participant_count;
-    }
+    applyParticipants(msg.payload);
     if (state.isHost && !wasHost) {
       ui.showToast('You are now the host');
       if (!state.guestMode && ui.prepareInviteLink) {
@@ -129,13 +93,10 @@
       ui.showToast(message);
       return;
     }
+    // The room we were in or on our way to won't have us: it closed while we
+    // were away, or the invitation is old. Don't leave its shell on screen.
     JWP.guestLockdown?.endGuestSession?.(message);
-    state.roomJoinPending = false;
-    state.pendingJoinRoomId = '';
-    state.inviteJoinActive = false;
-    state.roomJoinActive = false;
-    JWP.playback?.releaseJoinPlayback?.();
-    JWP.app?.setJoinLaunchScreen?.(false);
+    JWP.actions.forgetRoom();
     ui.showToast(message);
     ui.render(true);
   };

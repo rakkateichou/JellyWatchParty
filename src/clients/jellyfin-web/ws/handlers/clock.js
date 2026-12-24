@@ -20,7 +20,7 @@
       ? state.serverOffsetMs * (1 - TIME_SYNC_EMA_ALPHA) + bestSample.offset * TIME_SYNC_EMA_ALPHA
       : bestSample.offset;
     state.hasTimeSync = true;
-    return { prevOffset, bestSample };
+    return prevOffset;
   };
 
   const checkAdaptivePing = (prevOffset) => {
@@ -43,11 +43,8 @@
     const latEl = document.querySelector('.jwp-latency');
     if (latEl) latEl.textContent = `${rtt} ms`;
     if (typeof msg.server_ts === 'number' && rtt > 0) {
-      const { prevOffset, bestSample } = updateClockSync(now, rtt, msg.server_ts);
+      const prevOffset = updateClockSync(now, rtt, msg.server_ts);
       checkAdaptivePing(prevOffset);
-      if (Math.random() < 0.1) {
-        utils.log('CLOCK', { rtt, best_rtt: bestSample.rtt, server_offset: state.serverOffsetMs, delta: state.serverOffsetMs - prevOffset, samples: state.timeSyncSamples.length });
-      }
     }
   };
 })();

@@ -17,8 +17,6 @@
         const server = parsed?.Servers?.[0];
         if (server?.Users?.[0]?.Name) return server.Users[0].Name;
       }
-      const serverCreds = JSON.parse(localStorage.getItem('_deviceId2') || '{}');
-      if (serverCreds?.Servers?.[0]?.Users?.[0]?.Name) return serverCreds.Servers[0].Users[0].Name;
     } catch (e) {
       console.warn('[JellyWatchParty] Could not get username from Jellyfin:', e);
     }
@@ -89,6 +87,20 @@
     }
   };
 
+  // On a network that swallows packets a bare fetch can hang for minutes, and
+  // every reconnect attempt would wait behind it.
+  const TOKEN_TIMEOUT_MS = 10000;
+  const fetchWithTimeout = async (url, options) => {
+    if (typeof AbortController !== 'function') return fetch(url, options);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TOKEN_TIMEOUT_MS);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   const fetchAuthToken = async () => {
     try {
       let apiAccess = getApiAccessToken();
@@ -103,7 +115,7 @@
       }
       const { apiClient, accessToken, serverAddress } = apiAccess;
       const tokenUrl = `${serverAddress}/JellyWatchParty/Token`;
-      const response = await fetch(tokenUrl, {
+      const response = await fetchWithTimeout(tokenUrl, {
         headers: { Authorization: utils.buildAuthHeader(apiClient, accessToken) }
       });
       if (!response.ok) {

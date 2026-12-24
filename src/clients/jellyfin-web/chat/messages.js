@@ -47,6 +47,17 @@
     document.getElementById('jwp-chat-input')?.focus();
   };
 
+  // Somebody who scrolled up is reading; new messages must not pull them away.
+  const isReadingBack = (container) =>
+    container.scrollHeight - container.scrollTop - container.clientHeight > 60;
+
+  const scrollToNewest = () => {
+    const container = document.getElementById('jwp-chat-messages');
+    if (container) container.scrollTop = container.scrollHeight;
+    const newer = document.getElementById('jwp-chat-newer');
+    if (newer) newer.hidden = true;
+  };
+
   const renderMessage = (message, replacing = null) => {
     const container = document.getElementById('jwp-chat-messages');
     if (!container) return;
@@ -68,8 +79,13 @@
     if (message.id) msgEl.querySelector('.jwp-chat-reply').onclick = () => startReply(message);
     if (replacing?.parentNode === container) replacing.replaceWith(msgEl);
     else {
+      const readingBack = !message.isOwn && isReadingBack(container);
       container.appendChild(msgEl);
-      container.scrollTop = container.scrollHeight;
+      if (!readingBack) scrollToNewest();
+      else {
+        const newer = document.getElementById('jwp-chat-newer');
+        if (newer) newer.hidden = false;
+      }
     }
     message.element = msgEl;
   };
@@ -83,6 +99,7 @@
       return;
     }
     chat.messages.forEach(msg => renderMessage(msg));
+    scrollToNewest();
   };
 
   const receive = (msg, source = 'ws') => {
@@ -151,5 +168,5 @@
     renderAllMessages();
   };
 
-  Object.assign(chat, { renderMessage, renderAllMessages, receive, clear, hydrate, startReply, cancelReply, updateReplyPreview });
+  Object.assign(chat, { isReadingBack, scrollToNewest, renderMessage, renderAllMessages, receive, clear, hydrate, startReply, cancelReply, updateReplyPreview });
 })();

@@ -128,6 +128,7 @@
     // Leaving the video route is not the same as leaving the room. Keep the
     // membership and chat alive across episode transitions and navigation;
     // Leave room in Settings is the explicit exit.
+    ui.dismissPlayPrompt?.();
     if (JWP.cursor && JWP.cursor.reset) JWP.cursor.reset();
     if (JWP.playback && JWP.playback.cleanupVideoListeners) {
       JWP.playback.cleanupVideoListeners();
@@ -162,6 +163,7 @@
     state.intervals.ui = setInterval(() => {
       if (JWP.app?.disablePauseSplash) JWP.app.disablePauseSplash();
       if (document.visibilityState !== 'visible') return;
+      JWP.actions?.followLogin?.();
       const video = utils.getVideo();
       const activeVideo = hasActiveVideo(video);
       if (state.inRoom && state.isHost && !state.guestMode && ui.prepareInviteLink
@@ -209,7 +211,12 @@
       if (state.inRoom && !state.isHost && !state.waitingForTitle) {
         playback.syncLoop();
       }
+      playback.reportStatus?.();
     }, SYNC_LOOP_MS);
+  };
+
+  const wake = () => {
+    if (document.visibilityState !== 'hidden') JWP.actions?.wake?.();
   };
 
   const init = () => {
@@ -235,6 +242,9 @@
       console.error('[JellyWatchParty] JWP.actions.connect not available!');
     }
     if (JWP.guestLockdown?.init) JWP.guestLockdown.init();
+    ui.bindLobbyDismiss?.();
+    window.addEventListener?.('online', wake);
+    document.addEventListener?.('visibilitychange', wake);
     startIntervals();
   };
 
@@ -245,6 +255,7 @@
     get hadVideoElement() { return hadVideoElement; },
     set hadVideoElement(v) { hadVideoElement = v; },
     clearAllIntervals,
+    wake,
     onVideoPlayerExit,
     hasActiveVideo,
     getInviteMediaId,

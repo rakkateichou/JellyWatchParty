@@ -42,8 +42,7 @@
   };
 
   const getTrackSnapshot = (overrides = {}) => {
-    const pm = utils.getPlaybackManager();
-    if (!pm) return {};
+    const pm = utils.getPlaybackManager() || {};
     let audio = Object.prototype.hasOwnProperty.call(overrides, 'audio_stream_index')
       ? normalizeIndex(overrides.audio_stream_index, 0)
       : null;
@@ -60,6 +59,13 @@
         subtitle = normalizeIndex(pm.getSubtitleStreamIndex(), -1);
       }
     } catch (err) {}
+    // Jellyfin 12.1+ keeps the player to itself; the server still knows which
+    // tracks this session is playing (see utils.refreshServerNowPlaying).
+    const known = state.serverTracks;
+    if (known && known.itemId === utils.getCurrentItemId?.()) {
+      if (audio === null) audio = normalizeIndex(known.audio ?? NaN, 0);
+      if (subtitle === null) subtitle = normalizeIndex(known.subtitle ?? NaN, -1);
+    }
     const snapshot = {};
     if (audio !== null) snapshot.audio_stream_index = audio;
     if (subtitle !== null) snapshot.subtitle_stream_index = subtitle;
@@ -82,11 +88,55 @@
     JWP.actions.send('state_update', payload);
   };
 
+  // Jellyfin 12.1+: ask the server to tell this browser's own player.
+  const SESSION_RETRY_MS = 2000;
+  let sessionTriedAt = 0;
+  const applyTracksViaSession = async (audio, subtitle, mediaId, syncKey) => {
+    const now = utils.nowMs();
+    if (!utils.getOwnSession || !utils.apiFetch || now - sessionTriedAt < SESSION_RETRY_MS) return false;
+    sessionTriedAt = now;
+    const session = await utils.getOwnSession().catch(() => null);
+    // The server learns what is playing from the first progress report. Until
+    // then leave the key open: the host's next update tries again.
+    if (!session?.id || session.nowPlayingItemId !== utils.normalizeItemId(mediaId)) return false;
+    if (state.initialTrackSyncKey === syncKey || state.roomId !== syncKey) return false;
+    state.initialTrackSyncKey = syncKey;
+    const commands = [];
+    if (audio !== null && session.audioStreamIndex !== audio) commands.push(['SetAudioStreamIndex', audio]);
+    if (subtitle !== null && (session.subtitleStreamIndex ?? -1) !== subtitle) {
+      commands.push(['SetSubtitleStreamIndex', subtitle]);
+    }
+    if (!commands.length) return false;
+    utils.startSyncing(TRACK_SWITCH_SUPPRESS_MS);
+    for (const [Name, index] of commands) {
+      await utils.apiFetch(`/Sessions/${encodeURIComponent(session.id)}/Command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ Name, Arguments: { Index: String(index) } })
+      }).catch(() => null);
+    }
+    await new Promise(resolve => setTimeout(resolve, TRACK_APPLY_SETTLE_MS));
+    return true;
+  };
+
+  // The room's tracks for a player that is only now being opened, so that it
+  // starts with them instead of loading the stream twice.
+  const takeInitialTracks = () => {
+    if (state.isHost || !state.inRoom || state.initialTrackSyncKey === state.roomId) return {};
+    const audio = normalizeIndex(state.roomTracks?.audio_stream_index ?? NaN, 0);
+    const subtitle = normalizeIndex(state.roomTracks?.subtitle_stream_index ?? NaN, -1);
+    const params = {};
+    if (audio !== null) params.audioStreamIndex = String(audio);
+    if (subtitle !== null) params.subtitleStreamIndex = String(subtitle);
+    return params;
+  };
+
   const applyInitialTracks = async (payload, mediaId) => {
     if (state.isHost || !state.inRoom || !mediaId) return false;
     const selection = payload?.state || payload || {};
-    const desiredAudio = normalizeIndex(selection.audio_stream_index, 0);
-    const desiredSubtitle = normalizeIndex(selection.subtitle_stream_index, -1);
+    // `null` means the room doesn't know, and Number(null) would read as track 0.
+    const desiredAudio = normalizeIndex(selection.audio_stream_index ?? NaN, 0);
+    const desiredSubtitle = normalizeIndex(selection.subtitle_stream_index ?? NaN, -1);
     if (desiredAudio === null && desiredSubtitle === null) return false;
 
     // This is a room-entry handoff, not a room-wide preference. Once the
@@ -95,7 +145,7 @@
     const syncKey = state.roomId;
     if (state.initialTrackSyncKey === syncKey) return false;
     const pm = utils.getPlaybackManager();
-    if (!pm) return false;
+    if (!pm) return applyTracksViaSession(desiredAudio, desiredSubtitle, mediaId, syncKey);
 
     const canApplyAudio = desiredAudio !== null
       && typeof pm.setAudioStreamIndex === 'function';
@@ -190,6 +240,7 @@
     addTrackSnapshot,
     publishHostTrackSnapshot,
     applyInitialTracks,
+    takeInitialTracks,
     resetInitialTrackSync
   });
 })();
