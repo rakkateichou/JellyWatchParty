@@ -1,7 +1,6 @@
 use crate::messaging::{build_room_state_payload, send_to_client};
-use crate::types::{Clients, Rooms, WsMessage};
+use crate::types::{Client, ClientSender, Clients, Rooms, WsMessage};
 use crate::utils::now_ms;
-use log::info;
 use std::time::Duration;
 
 /// How long a disconnected client's room slot is held open, waiting for
@@ -9,58 +8,19 @@ use std::time::Duration;
 /// room is actually torn down / the client is actually removed.
 const RECONNECT_GRACE_SECS: u64 = 90;
 
-/// Called whenever a client's WebSocket connection ends — whether it
-/// closed normally, errored, or was reaped as a zombie. Instead of
-/// immediately destroying the client's room (the old behavior), this
-/// waits `RECONNECT_GRACE_SECS` and only then checks whether the client
-/// actually came back.
-///
-/// Detection works by comparing mpsc channel identity: if the client
-/// reconnects with the same client_id within the window, connection.rs
-/// swaps in a brand-new sender for that entry. If nobody reconnected,
-/// the entry still holds the original (now-dead) sender, which we
-/// captured before scheduling this check.
-pub async fn schedule_disconnect(client_id: String, clients: Clients, rooms: Rooms) {
-    let stale_sender = {
-        let locked = clients.read().await;
-        match locked.get(&client_id) {
-            Some(c) => c.sender.clone(),
-            None => return, // Already gone; nothing to schedule.
-        }
-    };
-
-    schedule_transport_disconnect(client_id, stale_sender, clients, rooms);
-}
-
+/// Called when a client's WebSocket ends. Its seat stays reserved for
+/// `RECONNECT_GRACE_SECS`; a client that came back has a new sender by then,
+/// so the comparison with the ended one leaves it alone.
 pub fn schedule_transport_disconnect(
     client_id: String,
-    stale_sender: tokio::sync::mpsc::Sender<Result<warp::ws::Message, warp::Error>>,
+    ended_sender: ClientSender,
     clients: Clients,
     rooms: Rooms,
 ) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(RECONNECT_GRACE_SECS)).await;
-
-        let never_reconnected = {
-            let locked = clients.read().await;
-            match locked.get(&client_id) {
-                Some(c) => c.sender.same_channel(&stale_sender),
-                None => false,
-            }
-        };
-
-        if never_reconnected {
-            info!(
-                "Client {} did not reconnect within {}s, disconnecting",
-                client_id, RECONNECT_GRACE_SECS
-            );
-            crate::room::handle_disconnect(&client_id, &clients, &rooms).await;
-        } else {
-            info!(
-                "Client {} reconnected within the grace period, keeping room state",
-                client_id
-            );
-        }
+        let still_gone = |c: &Client| c.sender.same_channel(&ended_sender);
+        crate::room::disconnect_if(&client_id, &clients, &rooms, still_gone).await;
     });
 }
 
@@ -86,7 +46,7 @@ pub async fn resend_room_state(client_id: &str, room_id: &str, clients: &Clients
             msg_type: "room_state".to_string(),
             room: Some(room.room_id.clone()),
             client: Some(client_id.to_string()),
-            payload: Some(build_room_state_payload(room, room.clients.len(), is_owner)),
+            payload: Some(build_room_state_payload(room, &locked_clients, is_owner)),
             ts: now_ms(),
             server_ts: Some(now_ms()),
         },
@@ -101,11 +61,26 @@ mod tests {
     use std::sync::Arc;
     use tokio::sync::RwLock;
 
-    #[tokio::test]
-    async fn schedule_disconnect_noop_when_client_missing() {
-        let clients: Clients = Arc::new(RwLock::new(HashMap::new()));
-        let rooms: Rooms = Arc::new(RwLock::new(HashMap::new()));
-        schedule_disconnect("ghost".to_string(), clients, rooms).await;
+    #[tokio::test(start_paused = true)]
+    async fn only_a_client_that_stayed_away_loses_their_seat() {
+        for came_back in [false, true] {
+            let clients = test_helpers::create_clients();
+            let rooms = test_helpers::create_rooms();
+            let rx = test_helpers::setup_room_with_host(
+                &mut *clients.write().await,
+                &mut *rooms.write().await,
+                "host-1",
+            );
+            let ended = clients.read().await["host-1"].sender.clone();
+            drop(rx);
+            schedule_transport_disconnect("host-1".into(), ended, clients.clone(), rooms.clone());
+            let (fresh, _fresh_rx) = tokio::sync::mpsc::channel(4);
+            if came_back {
+                clients.write().await.get_mut("host-1").unwrap().sender = fresh;
+            }
+            tokio::time::sleep(Duration::from_secs(RECONNECT_GRACE_SECS + 1)).await;
+            assert_eq!(clients.read().await.contains_key("host-1"), came_back);
+        }
     }
 
     #[tokio::test]

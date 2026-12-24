@@ -11,13 +11,25 @@ opt-level = 3          # Full optimization for runtime performance
 strip = true           # Strip symbols for smaller binary
 
 [dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net"] }
 tokio-stream = "0.1"
-warp = "0.3"
+# axum (hyper 1.x) rather than warp 0.3, which pins hyper 0.14 and with it an
+# h2 that is permanently vulnerable to RUSTSEC-2026-0258. The "http2" feature
+# is left off on purpose: browsers and .NET's ClientWebSocket both upgrade
+# over HTTP/1.1, so h2 can stay out of the dependency tree entirely.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "tower-log", "tracing", "ws"] }
+tower-http = { version = "0.6", features = ["cors"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 futures = { version = "0.3", default-features = false }
 uuid = { version = "1", features = ["v4"] }
-env_logger = "0.10"
+env_logger = "0.11"
 log = "0.4"
 jsonwebtoken = "9"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+# Already in the tree via `axum/ws`; used as a real websocket client in tests.
+tokio-tungstenite = "0.29"

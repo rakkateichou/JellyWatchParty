@@ -5,7 +5,7 @@ use crate::messaging::{broadcast_room_list, send_to_client};
 use crate::room::handle_leave;
 use crate::types::{Clients, IncomingMessage, Rooms, WsMessage};
 use crate::utils::now_ms;
-use log::{info, warn};
+use log::{debug, info, warn};
 
 pub(in crate::ws) async fn handle_ping(
     client_id: &str,
@@ -37,8 +37,20 @@ pub(in crate::ws) fn handle_client_log(client_id: &str, parsed: &IncomingMessage
             .get("message")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        let short_id = &client_id[..8];
-        info!("[CLIENT:{}:{}] {}", short_id, category, message);
+        let short_id = client_id.get(..8).unwrap_or(client_id);
+        // One line each, whatever the client put in: this is remote input.
+        let clean = |s: &str, max: usize| -> String {
+            s.chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .take(max)
+                .collect()
+        };
+        debug!(
+            "[CLIENT:{}:{}] {}",
+            short_id,
+            clean(category, 32),
+            clean(message, 500)
+        );
     }
 }
 
@@ -56,6 +68,20 @@ pub(in crate::ws) async fn handle_ready(
     if let Some(ref room_id) = parsed.room {
         let mut locked_rooms = rooms.write().await;
         if let Some(room) = locked_rooms.get_mut(room_id) {
+            if !room.clients.iter().any(|id| id == client_id) {
+                return;
+            }
+            // Ready for the previous episode says nothing about this one.
+            let ready_for = parsed
+                .payload
+                .as_ref()
+                .and_then(|p| p.get("media_id"))
+                .and_then(|v| v.as_str());
+            if let (Some(ready_for), Some(media_id)) = (ready_for, room.media_id.as_deref()) {
+                if !ready_for.eq_ignore_ascii_case(media_id) {
+                    return;
+                }
+            }
             room.ready_clients.insert(client_id.to_string());
             if room.pending_play.is_some() && all_ready(room) {
                 let target_server_ts = now_ms() + PLAY_SCHEDULE_MS;
@@ -200,5 +226,36 @@ mod tests {
         // pending_play should be cleared
         let lr = rooms.read().await;
         assert!(lr.get("room-1").unwrap().pending_play.is_none());
+    }
+
+    #[tokio::test]
+    async fn only_a_member_ready_for_this_title_counts_as_ready() {
+        let clients = test_helpers::create_clients();
+        let rooms = test_helpers::create_rooms();
+        let mut room = test_helpers::create_room("room-1", "host");
+        room.clients.push("guest".to_string());
+        room.media_id = Some("a".repeat(32));
+        room.pending_play = Some(crate::types::PendingPlay {
+            position: 10.0,
+            created_at: now_ms(),
+            request_id: None,
+        });
+        rooms.write().await.insert("room-1".to_string(), room);
+        let ready = |media_id: String| IncomingMessage {
+            msg_type: crate::types::ClientMessageType::Ready,
+            room: Some("room-1".to_string()),
+            client: None,
+            payload: Some(serde_json::json!({ "media_id": media_id })),
+            ts: 0,
+            server_ts: None,
+        };
+
+        // An outsider, then the guest still finishing the previous episode.
+        for (who, media_id) in [("stranger", "a"), ("guest", "b")] {
+            handle_ready(who, &ready(media_id.repeat(32)), &clients, &rooms).await;
+            assert!(rooms.read().await["room-1"].pending_play.is_some(), "{who}");
+        }
+        handle_ready("guest", &ready("A".repeat(32)), &clients, &rooms).await;
+        assert!(rooms.read().await["room-1"].pending_play.is_none());
     }
 }

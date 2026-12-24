@@ -5,8 +5,12 @@ use crate::utils::now_ms;
 use std::time::Duration;
 use tokio::time::sleep;
 
+/// The host is ready by definition: it is the one pressing Play. Checking each
+/// member, not a count, keeps stale or foreign ids from standing in for someone.
 pub(super) fn all_ready(room: &Room) -> bool {
-    room.ready_clients.len() >= room.clients.len()
+    room.clients
+        .iter()
+        .all(|id| *id == room.host_id || room.ready_clients.contains(id))
 }
 
 pub(super) async fn broadcast_scheduled_play(
