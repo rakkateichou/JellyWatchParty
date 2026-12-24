@@ -9,7 +9,36 @@
   let panelStopPropagation = null;
   let hadVideoElement = false;
   let joinLaunchTimer = null;
+  const INVITE_REFRESH_MS = 3000;
+  const INVITE_REFRESH_MAX_MS = 60000;
   let inviteRefreshAt = 0;
+  let inviteRefreshFor = '';
+  let inviteFailures = 0;
+
+  // Refresh the existing invite's permissions when the host starts a title
+  // (or changes series), including when nobody presses Copy link again.
+  const refreshInvite = (activeVideo) => {
+    if (!state.inRoom || !state.isHost || state.guestMode || !ui.prepareInviteLink) return;
+    if (activeVideo) state.roomMediaId = utils.getCurrentItemId() || state.roomMediaId;
+    const subject = [window.ApiClient?.getCurrentUserId?.(), state.roomId, state.roomMediaId].join('|');
+    if (subject !== inviteRefreshFor) {
+      inviteRefreshFor = subject;
+      inviteFailures = 0;
+      inviteRefreshAt = 0;
+    }
+    if (Date.now() < inviteRefreshAt) return;
+    inviteRefreshAt = Date.now() + INVITE_REFRESH_MS;
+    ui.prepareInviteLink().then(() => { inviteFailures = 0; }, (err) => {
+      if (subject !== inviteRefreshFor) return;
+      // Only administrators may make links, so asking again for the same title
+      // gets the same answer. Anything else may pass; ask less and less often.
+      inviteFailures += 1;
+      inviteRefreshAt = err?.status === 403
+        ? Infinity
+        : Date.now() + Math.min(INVITE_REFRESH_MS * 2 ** inviteFailures, INVITE_REFRESH_MAX_MS);
+      console.warn('[JellyWatchParty] Invite refresh failed:', err);
+    });
+  };
 
   const getInviteRoomId = () => {
     const match = (window.location.hash || '').match(/[?&]jwpRoom=([0-9a-f-]{36})(?:&|$)/i);
@@ -166,16 +195,7 @@
       JWP.actions?.followLogin?.();
       const video = utils.getVideo();
       const activeVideo = hasActiveVideo(video);
-      if (state.inRoom && state.isHost && !state.guestMode && ui.prepareInviteLink
-          && Date.now() >= inviteRefreshAt) {
-        // Refresh the existing invite's permissions when the host starts a title
-        // (or changes series), including when nobody presses Copy link again.
-        inviteRefreshAt = Date.now() + 3000;
-        if (activeVideo) state.roomMediaId = utils.getCurrentItemId() || state.roomMediaId;
-        ui.prepareInviteLink().catch(err => {
-          console.warn('[JellyWatchParty] Invite refresh failed:', err);
-        });
-      }
+      refreshInvite(activeVideo);
       if (state.pendingJoinRoomId && state.ws?.readyState === 1 && JWP.actions?.joinRoom) {
         const roomId = state.pendingJoinRoomId;
         console.log('[JellyWatchParty] Auto-joining room:', roomId);
@@ -255,6 +275,7 @@
     get hadVideoElement() { return hadVideoElement; },
     set hadVideoElement(v) { hadVideoElement = v; },
     clearAllIntervals,
+    refreshInvite,
     wake,
     onVideoPlayerExit,
     hasActiveVideo,

@@ -299,6 +299,7 @@
       if (!response.ok) {
         const body = await response.text();
         const error = new Error(body || `HTTP ${response.status}`);
+        error.status = response.status;
         // 409: the link could be made, but nobody could use it. Say why.
         if (response.status === 409) try { error.advice = JSON.parse(body).error; } catch (_) {}
         throw error;

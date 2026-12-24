@@ -1,4 +1,4 @@
-const { describe, it, beforeEach } = require('node:test');
+const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const JWP = require('./setup.js');
 
@@ -23,7 +23,12 @@ const makeVideo = (currentTime) => ({
 describe('playback/sync syncLoop drift correction', () => {
   let video;
 
+  afterEach(() => mock.timers.reset());
+
   beforeEach(() => {
+    // Some of these margins are 20 ms, less than a busy machine can lose
+    // between two lines of a test.
+    mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
     // syncLoop reaches the drift-correction math only once these gates pass:
     // in a room, not the host, has a time-sync baseline, host is playing,
     // not buffering, and the local video isn't paused.

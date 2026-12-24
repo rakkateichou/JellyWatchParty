@@ -301,4 +301,30 @@ describe('chat', () => {
       assert.equal(openPage({ hash }).jwp.utils.getCurrentItemId(), null);
     }
   });
+
+  it('asks once per title for a link this host may not make, and less often after other errors', async () => {
+    for (const [status, most] of [[403, 1], [500, 7]]) {
+      const asked = [];
+      const page = openPage({
+        fetch: async (url) => {
+          if (!/ShareLinks\/Admin\/Create/.test(url)) return { ok: false, status: 404, json: async () => ({}) };
+          asked.push(url);
+          return { ok: false, status, text: async () => '' };
+        }
+      });
+      await page.connect();
+      page.enterRoom({ host: 'me', media: 'a'.repeat(32) });
+      await settle();
+      asked.length = 0;
+      const watch = async (seconds) => {
+        for (let i = 0; i < seconds; i++) { page.advanceClock(1000); page.jwp._lifecycle.refreshInvite(false); await settle(); }
+      };
+      await watch(180);
+      assert.ok(asked.length >= 1 && asked.length <= most, `${status}: asked ${asked.length} times`);
+      asked.length = 0;
+      page.jwp.state.roomMediaId = 'b'.repeat(32);
+      await watch(2);
+      assert.equal(asked.length, 1, 'a new title is worth another try');
+    }
+  });
 });
