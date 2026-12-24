@@ -96,5 +96,9 @@
     return `MediaBrowser ${parts.join(', ')}`;
   };
 
-  Object.assign(utils, { shouldSend, suppress, buildAuthHeader, escapeHtml, userColor, getItemImageUrl, isHomeView });
+  // ShareLinks names the accounts of invited guests share-<id>. Until such a
+  // guest picks a nickname, that is the only name the server has for them.
+  const personName = (name) => /^share-[0-9a-f]{32}$/i.test(name || '') ? 'Guest' : name || 'Someone';
+
+  Object.assign(utils, { personName, shouldSend, suppress, buildAuthHeader, escapeHtml, userColor, getItemImageUrl, isHomeView });
 })();

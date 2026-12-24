@@ -159,7 +159,8 @@
     // Without this, somebody who reconnected or already had the title open
     // never reports ready, and every Play waits for them.
     if (state.inRoom && !state.isHost && video.readyState >= 2
-        && (!state.roomMediaId || utils.getCurrentItemId?.() === state.roomMediaId)) {
+        && (!state.roomMediaId || utils.getCurrentItemId?.() === state.roomMediaId)
+        && !playback.isPreviousTitle?.(video)) {
       notifyReady();
     }
     if (!state.inRoom || state.isHost) {
@@ -167,7 +168,11 @@
       if (video.playbackRate !== 1) video.playbackRate = 1;
       return;
     }
-    if (!state.lastSyncServerTs || state.lastSyncPlayState !== 'playing') {
+    // Between two titles the player still holds the old one, and the host's
+    // position says nothing about that.
+    const loaded = state.roomMediaId && utils.getCurrentItemId?.();
+    const otherTitle = (!!loaded && loaded !== state.roomMediaId) || !!playback.isPreviousTitle?.(video);
+    if (otherTitle || !state.lastSyncServerTs || state.lastSyncPlayState !== 'playing') {
       state.isDriftCorrecting = false;
       if (video.playbackRate !== 1) video.playbackRate = 1;
       return;

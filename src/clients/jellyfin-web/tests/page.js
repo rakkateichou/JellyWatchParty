@@ -68,6 +68,7 @@ exports.openPage = ({ hash = '#/home', signedIn = true, fetch = async () => ({ o
     jwp, state: jwp.state, document, dom, sockets, logged, session, timers, context,
     get socket() { return sockets[sockets.length - 1]; },
     now: () => now,
+    advanceClock: (ms) => { now += ms; },
     fire: (type) => (listeners[type] || []).forEach(fn => fn({ type })),
     // Runs every timer that comes due, letting promises settle in between.
     async advance(ms) {

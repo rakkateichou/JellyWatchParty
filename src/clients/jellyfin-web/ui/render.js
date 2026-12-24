@@ -298,7 +298,10 @@
       });
       if (!response.ok) {
         const body = await response.text();
-        throw new Error(body || `HTTP ${response.status}`);
+        const error = new Error(body || `HTTP ${response.status}`);
+        // 409: the link could be made, but nobody could use it. Say why.
+        if (response.status === 409) try { error.advice = JSON.parse(body).error; } catch (_) {}
+        throw error;
       }
       const data = await response.json();
       const rawUrl = data.ShareUrl || data.shareUrl;
@@ -349,7 +352,7 @@
     } catch (err) {
       console.error('[JellyWatchParty] Could not create guest invite:', err);
       ui.showToast(state.isHost && !state.guestMode
-        ? 'Could not create the invite link. Check that ShareLinks is enabled.'
+        ? (err?.advice || 'Could not create the invite link. Check that ShareLinks is enabled.')
         : 'The invite link is still being prepared by the host.');
     } finally {
       button.disabled = false;
@@ -461,7 +464,7 @@
     const list = state.participants || [];
     people.hidden = list.length === 0;
     people.innerHTML = list.map((person) => {
-      const name = person.name || 'Someone';
+      const name = utils.personName(person.name);
       const label = [name, person.is_host && 'host', person.status].filter(Boolean).join(', ');
       return `<span class="jwp-person" role="listitem" aria-label="${utils.escapeHtml(label)}">
         <span class="jwp-sync-dot ${STATUS_DOTS[person.status] || 'unknown'}"></span>
@@ -478,7 +481,13 @@
     panel.classList.toggle('jwp-offline', offline);
     const input = panel.querySelector?.('#jwp-chat-input');
     if (input && !input.disabled) input.placeholder = offline ? 'Reconnecting…' : 'Type a message...';
+    const note = panel.querySelector?.('.jwp-connecting-note');
+    if (note) note.textContent = connectingNote();
   };
+
+  const connectingNote = () => state.partyRefused
+    ? "This invitation can't open the watch party. Ask the host to allow JellyWatchParty for guests in the ShareLinks settings."
+    : 'Connecting to room…';
 
   // A full re-render replaces the field somebody may be typing in. Put the
   // text, the caret and the place they were reading back.
@@ -741,7 +750,7 @@
       panel.innerHTML = `<div class="jwp-header">Watch party chat</div><p role="status">${utils.escapeHtml(state.guestClosedMessage)}</p>`;
     } else if (view === 'joining') {
       panel.innerHTML = `<div class="jwp-header">Watch party chat</div>
-        <p class="jwp-connecting-note" role="status">Connecting to room…</p>
+        <p class="jwp-connecting-note" role="status">${utils.escapeHtml(connectingNote())}</p>
         ${state.chatNickname ? renderChatArea() : renderNicknameGate()}`;
       setupChatInput(panel);
       const input = panel.querySelector('#jwp-chat-input');

@@ -36,7 +36,7 @@
     applyParticipants(payload);
     // Newer servers name whoever just arrived and stay quiet about people who
     // merely reconnected; with older ones a higher count is all there is.
-    if (payload.joined) ui.showToast(`${payload.joined.name || 'Someone'} joined`);
+    if (payload.joined) ui.showToast(`${JWP.utils.personName(payload.joined.name)} joined`);
     else if (!payload.participants && previousCount && state.participantCount > previousCount) {
       ui.showToast('Someone joined');
     }
@@ -56,7 +56,7 @@
 
   h.handleClientLeft = (msg) => {
     applyParticipants(msg.payload || {});
-    if (state.inRoom) ui.showToast(`${msg.payload?.name || 'Someone'} left`);
+    if (state.inRoom) ui.showToast(`${JWP.utils.personName(msg.payload?.name)} left`);
   };
 
   h.handleRoomClosed = (msg) => {
@@ -78,7 +78,7 @@
         });
       }
     } else if (!state.isHost) {
-      ui.showToast(`${msg.payload.host_name || 'Someone'} is now the host`);
+      ui.showToast(`${JWP.utils.personName(msg.payload.host_name)} is now the host`);
     }
     // Force a full re-render: the fast-render path only checks
     // state.inRoom, not state.isHost, so host-only UI such as Copy link

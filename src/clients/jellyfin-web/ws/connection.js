@@ -217,11 +217,12 @@
       state.isConnecting = false;
       return;
     }
-    if (!token && state.authEnabled) {
+    if (!token && (state.authEnabled || state.partyRefused)) {
       // The server wants a token and Jellyfin couldn't give us one just now,
       // for example while it restarts. Going in without one only gets us
       // turned away, which would look like the room had disappeared.
       state.isConnecting = false;
+      if (state.partyRefused) ui.render();
       scheduleReconnect();
       return;
     }

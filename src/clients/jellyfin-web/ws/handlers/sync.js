@@ -149,6 +149,16 @@
     if (state.roomMediaId === mediaId && localId === mediaId && isActiveVideo) return false;
 
     state.roomMediaId = mediaId;
+    // The previous title is over for this room. Leaving it running until the
+    // new one opens would play a few seconds of the wrong film.
+    const previous = localId && localId !== mediaId ? utils.getVideo() : null;
+    if (previous) {
+      state.previousTitle = { video: previous, src: previous.currentSrc || '' };
+      if (!previous.paused) {
+        utils.startSyncing();
+        previous.pause();
+      }
+    }
     if (state.waitingForTitle) {
       state.waitingForTitle = false;
       state.roomJoinActive = true;
@@ -175,7 +185,8 @@
       if (changeToken !== state.mediaChangeToken || !state.inRoom) return;
       attempts += 1;
       const video = utils.getVideo();
-      if (utils.getCurrentItemId() !== mediaId || !video || video.readyState < 2) {
+      if (utils.getCurrentItemId() !== mediaId || !video || video.readyState < 2
+          || JWP.playback?.isPreviousTitle?.(video)) {
         if (attempts < 800) setTimeout(settle, 150);
         else ui.showToast('Open the next episode to continue the watch party.');
         return;

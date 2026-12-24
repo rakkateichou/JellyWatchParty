@@ -118,6 +118,7 @@
       const response = await fetchWithTimeout(tokenUrl, {
         headers: { Authorization: utils.buildAuthHeader(apiClient, accessToken) }
       });
+      state.partyRefused = response.status === 403;
       if (!response.ok) {
         console.warn('[JellyWatchParty] Failed to fetch auth token:', response.status);
         state.userName = getJellyfinUsername();

@@ -108,4 +108,20 @@ describe('session server connection', () => {
     assert.equal(page.sockets.length, 0);
     assert.ok(page.timers.size > 0, 'but keeps trying');
   });
+
+  it('tells an invited guest when Jellyfin refuses them the party, and gets in once allowed', async () => {
+    let status = 403;
+    const page = openPage({ fetch: async url => /Token/.test(url)
+      ? { ok: status === 200, status, json: async () => ({ auth_enabled: true, token: 'party-token', user_name: 'Guest' }) }
+      : { ok: false, status: 404, json: async () => ({}) } });
+    page.state.inviteJoinActive = true;
+    const panel = page.panel();
+    page.jwp.actions.connect();
+    await settle();
+    assert.equal(page.sockets.length, 0, 'the session server would only turn it away');
+    assert.match(panel.querySelector('.jwp-connecting-note').textContent, /Ask the host to allow JellyWatchParty/);
+    status = 200;
+    await page.advance(5000);
+    assert.equal(page.sockets.length, 1);
+  });
 });

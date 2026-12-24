@@ -110,6 +110,7 @@
     state.isHost = false;
     state.isRoomOwner = false;
     state.roomMediaId = '';
+    state.previousTitle = null;
     state.roomTracks = null;
     state.waitingForTitle = false;
     state.pendingJoinRoomId = '';

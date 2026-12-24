@@ -237,4 +237,68 @@ describe('chat', () => {
     page.document.getElementById('jwp-chat-reopen').onclick({ stopPropagation() {}, preventDefault() {} });
     assert.equal(root.classList.contains('jwp-chat-unread'), false);
   });
+
+  it('passes on why an invite link would be useless', async () => {
+    const advice = 'Tick JellyWatchParty under "Plugin access for guests".';
+    const page = openPage({ fetch: async url => /Admin\/Create/.test(url)
+      ? { ok: false, status: 409, text: async () => JSON.stringify({ error: advice }) }
+      : { ok: false, status: 404, json: async () => ({}) } });
+    await page.connect({ clientId: 'host' });
+    page.enterRoom({ host: 'host', people: [{ id: 'host', name: 'Me', is_host: true }] });
+    await page.panel().querySelector('#jwp-btn-invite').onclick();
+    assert.ok(page.toasts().includes(advice), JSON.stringify(page.toasts()));
+  });
+
+  it('calls an invited guest without a nickname a guest', async () => {
+    const page = openPage();
+    await page.connect();
+    const account = 'share-d86bef9c727e40968f1154aab9f4e35d';
+    const people = [{ id: 'host', name: 'Ann', is_host: true }, { id: 'me', name: 'Me' }, { id: 'g', name: account }];
+    page.enterRoom({ host: 'host', people: people.slice(0, 2) });
+    const panel = page.panel();
+    page.socket.receive('participants_update', { participant_count: 3, host_id: 'host', participants: people, joined: people[2] }, { room: 'room-1' });
+    assert.ok(page.toasts().includes('Guest joined'));
+    assert.match(panel.querySelector('#jwp-people').textContent, /Guest/);
+    assert.doesNotMatch(page.document.body.textContent, /share-d86/);
+  });
+
+  it('stops the old film as soon as the room moves on, and leaves its position alone', async () => {
+    const [first, second] = ['a'.repeat(32), 'b'.repeat(32)];
+    const page = openPage();
+    await page.connect();
+    const video = page.video({ paused: false, currentTime: 300 });
+    page.context.location.hash = '#/video?id=' + first;
+    page.enterRoom({ host: 'host', media: first, playState: 'playing', position: 300 });
+    await page.advance(1500);
+    page.socket.receive('state_update', { media_id: second, position: 1, play_state: 'playing' }, { room: 'room-1' });
+    await page.advance(100);
+    assert.equal(video.own.paused, true);
+    video.own.paused = false; // Jellyfin itself may start it again
+    for (let i = 0; i < 5; i++) { await page.advance(1000); page.jwp.playback.syncLoop(); }
+    assert.ok(video.own.currentTime >= 300, 'was moved to ' + video.own.currentTime);
+  });
+
+  it('presses the Play button people can see, not the one of the previous title', () => {
+    const page = openPage({ hash: '#/details?id=' + 'b'.repeat(32) });
+    const clicks = [];
+    for (const [name, cls] of [['old', 'page hide'], ['new', 'page']]) {
+      const details = page.document.createElement('div');
+      details.className = cls;
+      details.innerHTML = '<div class="mainDetailButtons"><button class="btnPlay"></button></div>';
+      page.document.body.appendChild(details);
+      const button = details.querySelector('button');
+      button.getClientRects = () => (name === 'old' ? [] : [{}]);
+      button.click = () => clicks.push(name);
+    }
+    page.jwp.playback.clickNativePlayButton('b'.repeat(32));
+    page.advanceClock(2000);
+    page.jwp.playback.clickNativePlayButton('b'.repeat(32));
+    assert.deepEqual(clicks, ['new']);
+  });
+
+  it('does not take a library or server id for a title', () => {
+    for (const hash of ['#/movies?topParentId=' + 'c'.repeat(32), '#/home?serverId=' + 'c'.repeat(32)]) {
+      assert.equal(openPage({ hash }).jwp.utils.getCurrentItemId(), null);
+    }
+  });
 });
