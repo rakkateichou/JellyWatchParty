@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "1.14.0.1",
+        "changelog": "Fixes for servers that also run File Transformation 3.0.3:\n\n- No more wrong \"File Transformation did not run\" warning, and no more switching to the fallback because of it.\n- `/web` without the slash redirects to `/web/` again instead of showing a broken page.\n- The client script's address no longer carries a version number that has to be updated by hand.\n\nThe session server is unchanged from 1.14.0.0.\n",
+        "targetAbi": "12.1.0.0",
+        "sourceUrl": "https://github.com/rakkateichou/JellyWatchParty/releases/download/v1.14.0.1/JellyWatchParty-v1.14.0.1.zip",
+        "checksum": "c88f959af4fe47f10bb4fd62caab32d6",
+        "timestamp": "2026-12-25T00:18:27Z"
+      },
+      {
         "version": "1.14.0.0",
         "changelog": "For Jellyfin 12.1 and newer, tested on 12.1 and 12.4.\n\n- Switching networks, sleeping or leaving the tab in the background no longer costs you your seat or the host role.\n- When the host starts another title, everyone stops the old one and follows.\n- Invited guests follow too, with the host's audio track (needs ShareLinks 1.2.0.0).\n- The panel shows who is there, who hosts and who is in sync. Chat no longer loses what you were typing.\n- Signing in or out works without a page reload.\n- An invitation that can't work says why.\n- The session server has current dependencies with no known advisories.\n\nUpdate the plugin and the session server (`ghcr.io/rakkateichou/jwp-session-server:v1.14.0.0`) in either order. With the v1.12.8.0 server everything but the name list keeps working.\n",
         "targetAbi": "12.1.0.0",
