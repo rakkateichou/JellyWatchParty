@@ -68,8 +68,9 @@ public class ScriptInjectionMiddleware
 
     public async Task InvokeAsync(HttpContext context, ILogger<ScriptInjectionMiddleware> logger)
     {
-        var path = context.Request.Path.Value?.TrimEnd('/');
-        if (!Plugin.InjectionEnabled || path is not ("/web" or "/web/index.html"))
+        // "/web" without the slash is left to Jellyfin, which redirects it: the
+        // page's own scripts are relative and would load from the wrong place.
+        if (!Plugin.InjectionEnabled || context.Request.Path.Value is not ("/web/" or "/web/index.html"))
         {
             await _next(context);
             return;
@@ -79,9 +80,16 @@ public class ScriptInjectionMiddleware
         {
             // Let File Transformation serve index.html, then check that it
             // really did run our transformation. If it did not, we stop
-            // deferring and take the request over from here on.
+            // deferring and take the request over from here on. Checked once
+            // the response is complete, not when _next returns: since 3.0.3
+            // File Transformation wraps this middleware and only transforms
+            // the page after we have handed it back.
+            context.Response.OnCompleted(() =>
+            {
+                VerifyFileTransformationRan(context, logger);
+                return Task.CompletedTask;
+            });
             await _next(context);
-            VerifyFileTransformationRan(context, logger);
             return;
         }
 
@@ -124,8 +132,12 @@ public class ScriptInjectionMiddleware
 
         // Anything other than a rendered 200 - a 304 from the browser's cache,
         // a 404, an error - means File Transformation was never asked to
-        // produce a body, so this request says nothing either way.
-        if (context.Response.StatusCode != StatusCodes.Status200OK)
+        // produce a body, so this request says nothing either way. Nor does
+        // one the browser gave up on, or one from the moments after startup
+        // when we have not registered with File Transformation yet.
+        if (context.Response.StatusCode != StatusCodes.Status200OK
+            || context.RequestAborted.IsCancellationRequested
+            || !FileTransformationIntegration.RegistrationAttempted)
         {
             return;
         }
