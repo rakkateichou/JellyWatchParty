@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -13,7 +14,7 @@ namespace JellyWatchParty.Plugin.Tests;
 [Collection(InjectionStateCollection.Name)]
 public class ScriptInjectionMiddlewareTests : IDisposable
 {
-    private const string ScriptTag = "<script id=\"jwp-client-script\" src=\"../JellyWatchParty/ClientScript?v=1.13.0\" defer></script>";
+    private const string ScriptTag = "<script id=\"jwp-client-script\" src=\"../JellyWatchParty/ClientScript\" defer></script>";
     private const string IndexHtml = "<html><head></head><body><h1>Jellyfin</h1></body></html>";
 
     private readonly string _tempDir;
@@ -63,8 +64,87 @@ public class ScriptInjectionMiddlewareTests : IDisposable
         return (nextCalled, System.Text.Encoding.UTF8.GetString(body.ToArray()));
     }
 
+    /// <summary>Lets a test finish the response, which is when the server runs OnCompleted.</summary>
+    private sealed class CompletableResponse : HttpResponseFeature
+    {
+        private readonly List<(Func<object, Task> Callback, object State)> _callbacks = new();
+
+        public override void OnCompleted(Func<object, Task> callback, object state) => _callbacks.Add((callback, state));
+
+        public async Task CompleteAsync()
+        {
+            foreach (var (callback, state) in _callbacks) await callback(state);
+        }
+    }
+
+    /// <summary>
+    /// Serves one page with File Transformation around our middleware, as 3.0.3 does:
+    /// <paramref name="afterwards"/> runs once we have handed the page back.
+    /// </summary>
+    private static async Task ServeWrappedAsync(Action? afterwards = null, bool aborted = false)
+    {
+        var response = new CompletableResponse();
+        var context = new DefaultHttpContext();
+        context.Features.Set<IHttpResponseFeature>(response);
+        context.Request.Path = "/web/";
+        context.RequestAborted = new CancellationToken(aborted);
+
+        await new ScriptInjectionMiddleware(_ => Task.CompletedTask)
+            .InvokeAsync(context, NullLogger<ScriptInjectionMiddleware>.Instance);
+        afterwards?.Invoke();
+        await response.CompleteAsync();
+    }
+
+    [Fact]
+    public async Task KeepsStandingDown_WhenFileTransformationTransformsAfterUs()
+    {
+        ScriptInjectionMiddleware.FileTransformationProbe = () => true;
+        FileTransformationIntegration.RegistrationAttempted = true;
+
+        await ServeWrappedAsync(() => FileTransformationIntegration.TransformIndexHtml(new { contents = IndexHtml }));
+
+        Assert.True((await InvokeAsync("/web/")).NextCalled);
+    }
+
+    [Fact]
+    public async Task TakesOver_WhenFileTransformationNeverRanOurs()
+    {
+        ScriptInjectionMiddleware.FileTransformationProbe = () => true;
+        FileTransformationIntegration.RegistrationAttempted = true;
+
+        await ServeWrappedAsync();
+
+        var (nextCalled, responseBody) = await InvokeAsync("/web/");
+        Assert.False(nextCalled);
+        Assert.Contains(ScriptTag, responseBody);
+    }
+
     [Theory]
-    [InlineData("/web")]
+    [InlineData(false, false)] // served before the startup task registered us
+    [InlineData(true, true)] // the browser gave up on the page
+    public async Task KeepsStandingDown_WhenThePageProvesNothing(bool registered, bool aborted)
+    {
+        ScriptInjectionMiddleware.FileTransformationProbe = () => true;
+        FileTransformationIntegration.RegistrationAttempted = registered;
+
+        await ServeWrappedAsync(aborted: aborted);
+
+        Assert.True((await InvokeAsync("/web/")).NextCalled);
+    }
+
+    [Fact]
+    public async Task LeavesTheBareWebAddressToJellyfin()
+    {
+        ScriptInjectionMiddleware.FileTransformationProbe = () => false;
+
+        var (nextCalled, responseBody) = await InvokeAsync("/web");
+
+        Assert.True(nextCalled);
+        Assert.Equal(string.Empty, responseBody);
+    }
+
+    [Theory]
+    [InlineData("/web/")]
     [InlineData("/web/index.html")]
     public async Task StandsDown_WhenFileTransformationAvailable(string path)
     {
@@ -79,7 +159,7 @@ public class ScriptInjectionMiddlewareTests : IDisposable
     }
 
     [Theory]
-    [InlineData("/web")]
+    [InlineData("/web/")]
     [InlineData("/web/index.html")]
     public async Task ServesInjectedIndex_WhenFileTransformationUnavailable(string path)
     {

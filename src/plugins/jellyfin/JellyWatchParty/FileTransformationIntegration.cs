@@ -14,7 +14,7 @@ namespace JellyWatchParty.Plugin;
 /// </summary>
 public class FileTransformationIntegration : IScheduledTask
 {
-    private const string ScriptTag = "<script id=\"jwp-client-script\" src=\"../JellyWatchParty/ClientScript?v=1.13.0\" defer></script>";
+    private const string ScriptTag = "<script id=\"jwp-client-script\" src=\"../JellyWatchParty/ClientScript\" defer></script>";
     private static readonly string BootstrapMarkup = LoadBootstrap();
 
     private static string LoadBootstrap()
@@ -95,7 +95,9 @@ public class FileTransformationIntegration : IScheduledTask
             return;
         }
 
-        if (TryRegisterFileTransformation())
+        var registered = TryRegisterFileTransformation();
+        RegistrationAttempted = true;
+        if (registered)
         {
             progress.Report(100);
             return;
@@ -169,6 +171,18 @@ public class FileTransformationIntegration : IScheduledTask
     internal static bool TransformationInvoked => _transformationInvoked;
 
     /// <summary>
+    /// True once the startup task has tried to register with File Transformation.
+    /// Pages served before that say nothing about whether it works.
+    /// </summary>
+    internal static bool RegistrationAttempted
+    {
+        get => _registrationAttempted;
+        set => _registrationAttempted = value;
+    }
+
+    private static volatile bool _registrationAttempted;
+
+    /// <summary>
     /// Clears the process-wide detection state this class memoises, so tests do
     /// not leak a latched "File Transformation is present/working" verdict
     /// between cases.
@@ -177,6 +191,7 @@ public class FileTransformationIntegration : IScheduledTask
     {
         _fileTransformationDetected = false;
         _transformationInvoked = false;
+        _registrationAttempted = false;
     }
 
     /// <summary>
